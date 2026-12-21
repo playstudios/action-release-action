@@ -1,0 +1,22 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      # Unmaintained since 2024-02 and tied to semantic-release internals: never auto-bump.
+      - dependency-name: semantic-release-monorepo
+      # Majors of semantic-release and its plugins are deliberate manual changes that must
+      # re-run the monorepo integration test and the E2E scenarios (see README, Maintainer notes).
+      - dependency-name: semantic-release
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@semantic-release/*'
+        update-types: ['version-update:semver-major']
+      # The preset major is coupled to the semantic-release major.
+      - dependency-name: conventional-changelog-conventionalcommits
+        update-types: ['version-update:semver-major']
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
