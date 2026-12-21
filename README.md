@@ -23,7 +23,7 @@ More information can be found [here](https://github.com/semantic-release/semanti
 
 The following example will create a release in the format `X.Y.Z`
 ```
-      - uses: playstudios/action-release-action@v1
+      - uses: playstudios/action-release-action@v3
         with:
           repo-token: ${{ github.token }}
           tag-prefix: ''
@@ -31,7 +31,7 @@ The following example will create a release in the format `X.Y.Z`
 
 The following example will create a release in the format `mysuperrelease-X.Y.Z`
 ```
-      - uses: playstudios/action-release-action@v1
+      - uses: playstudios/action-release-action@v3
         with:
           repo-token: ${{ github.token }}
           tag-prefix: 'mysuperrelease-'
@@ -65,7 +65,7 @@ jobs:
           npm test
           echo ::group::pack
           npm run pack
-      - uses: playstudios/action-release-action@v1
+      - uses: playstudios/action-release-action@v3
         with:
           repo-token: ${{ github.token }}
 ```
@@ -80,7 +80,7 @@ jobs:
   clean-release:
     runs-on: ubuntu-latest
     steps:
-      - uses: playstudios/action-release-action@v1
+      - uses: playstudios/action-release-action@v3
         with:
           repo-token: ${{ github.token }}
           clean: true
@@ -121,3 +121,89 @@ jobs:
           tag-format: ''
           assets: 'binary.exe, bar.exe'
 ```
+## v3: monorepo support and other changes
+
+v3 is backwards compatible in behaviour for the inputs above; every new input is optional and defaults to the v2 behaviour.
+
+### Inputs
+
+| Input | Default | Description |
+|---|---|---|
+| `repo-token` | required | GitHub token. |
+| `clean` | | Clean up obsolete release branches (see above). |
+| `tag-prefix` | `v` | Tag prefix. Must not be `v` when `monorepo: true`. |
+| `assets` | `''` | Globs uploaded to the GitHub release. |
+| `working-directory` | `.` | Directory, relative to the repository root, where semantic-release runs. Changelog, git assets and `prepare-cmd` resolve relative to it. Branch sync and git pushes still run from the repository root. |
+| `monorepo` | `false` | Release one package from a sub-folder using [semantic-release-monorepo](https://github.com/pmowrer/semantic-release-monorepo). Only commits touching `working-directory` are analysed. Requires `working-directory/package.json` with a `name` and a `tag-prefix` other than `v`. The release commit message becomes `chore(release): <tag> [skip ci]`. |
+| `prepare-cmd` | `''` | Shell command run before the release commit (via `@semantic-release/exec`), e.g. `yq -i '.version = "${nextRelease.version}"' Chart.yaml`. |
+| `changelog-file` | `CHANGELOG.md` | Changelog file, relative to `working-directory`. |
+| `git-assets` | `''` | Comma-separated globs committed in the release commit. Empty means `dist/**` and the changelog file. List files touched by `prepare-cmd` here explicitly. |
+| `release-attempts` | `1` | Maximum attempts when `release/<branch>` is moved by another job during an attempt. |
+| `dry-run` | `false` | Run semantic-release with `dryRun`: nothing is pushed or published and the floating tag is not moved. `release/<branch>` must already exist on the remote (semantic-release requires it). |
+
+### Monorepo example (one workflow per package)
+
+```yaml
+name: Release kong-resources
+on:
+  push:
+    branches: [main]
+    paths:
+      - infra-charts/kong-resources/**
+  workflow_dispatch:
+
+concurrency:
+  group: release-kong-resources
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: playstudios/action-release-action@<full commit SHA> # v3.0.0
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          monorepo: true
+          working-directory: infra-charts/kong-resources
+          tag-prefix: kong-resources-
+          prepare-cmd: yq -i '.version = "${nextRelease.version}"' Chart.yaml
+          git-assets: CHANGELOG.md,Chart.yaml
+          release-attempts: 3
+```
+
+Notes:
+
+- **Pin the action by full commit SHA** with a version comment, and let Dependabot (`github-actions` ecosystem) bump it.
+- **`persist-credentials: false`** is recommended on `actions/checkout`. The action authenticates each git network command itself (`-c http.<server>/.extraheader`) and never writes the token to `.git/config`.
+- **Floating tag**: the floating major tag is derived from the release (`<tag-prefix><major>`, e.g. `kong-resources-1`) and force-pushed. It is skipped for prereleases and in dry-run.
+- **Races and `release-attempts`**: a push touching several packages starts several workflows that all push to `release/<branch>`. The loser is rejected before any tag is created. With `release-attempts` greater than 1 the action re-syncs the branch and retries (5 to 15 seconds apart). It does not retry if its release commit already landed. A third or fourth simultaneous release can exhaust 3 attempts: re-run the workflow, or raise the number.
+- **Never hand-edit a version file (e.g. `Chart.yaml` `version:`) on the default branch** if `prepare-cmd` bumps it on `release/<branch>`: the next merge of the default branch into `release/<branch>` would conflict and the release would fail.
+- **Changelog headings**: semantic-release-monorepo renders headings as `<package-name>-v<version>`. This is cosmetic.
+- Per-package `.releaserc*` files are ignored: the options built by the action take precedence over them, and `package.json` must not carry a `release` key.
+- Runs on GitHub-hosted runners. v3 uses `runs.using: node24`, which needs Actions runner v2.328.0 or newer; self-hosted and GHES runners must be at least that version.
+
+### Migrating from v2
+
+- `runs.using` is now `node24`.
+- semantic-release is now 24.2.9 with the conventionalcommits preset 8; release-notes formatting may differ slightly. Tag computation is unchanged.
+- The action no longer runs `npm i semantic-release ...` in the consumer repository (it had no effect on resolution and created `package.json`, `package-lock.json` and `node_modules` in your workspace).
+- Merge commits on `release/<branch>` are authored by `github-actions[bot]` (v2 produced `undefined <undefined>`).
+- The floating major tag now comes from the release result instead of `git describe`.
+- Dependencies are installed with `npm ci --omit=dev --ignore-scripts` from a committed lockfile.
+
+### Maintainer notes
+
+- `semantic-release` (24.2.9) and `semantic-release-monorepo` (8.0.2) are pinned **as a pair**, together with all `@semantic-release/*` plugins and the conventionalcommits preset: exact versions only, no ranges. `semantic-release-monorepo` is unmaintained (last release 2024-02) and relies on semantic-release internals and `process.cwd()`.
+- `__tests__/pins.test.js` and `.github/workflows/ci.yml` (`npm ci` then `npm ls semantic-release-monorepo@8.0.2 semantic-release@24.2.9`) enforce this. `.github/dependabot.yml` ignores `semantic-release-monorepo` and semantic-release / plugin / preset majors; minor and patch updates arrive as PRs that must pass CI.
+- A semantic-release major bump is a deliberate manual change: update the pins, the lockfile and the pin tests together, and re-run the monorepo integration test (`__tests__/monorepo-int.test.js`) and the sandbox E2E scenarios before releasing.
+- Fallback if a future semantic-release breaks the plugin: vendor its MIT source into `src/vendor/semantic-release-monorepo/` (keep its licence) and point `extends` at it.
+- Never run `npm install` at runtime; the action uses `npm ci`.
