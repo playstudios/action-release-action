@@ -1,7 +1,24 @@
-// Gate for `npm audit --omit=dev --json` output. Usage:
-//   node scripts/audit-gate.js <audit.json> [allowlist.json]
-// Set NPM_AUDIT_EXIT to npm's exit code; codes other than 0/1 fail the gate. Writes a summary to $GITHUB_STEP_SUMMARY (when set) and exits 1 when a high/critical advisory is
-// reachable and not covered by an unexpired allowlist entry. Moderate and lower never gate.
+// Decides whether the weekly dependency audit (.github/workflows/audit.yml) passes or fails.
+//
+// Why it exists:
+// - Dependencies are pinned exactly, and Dependabot ignores semantic-release-monorepo, so
+//   nothing else would report a new vulnerability in them.
+// - Plain `npm audit` is too noisy to use as a gate. Most high/critical findings sit in a copy
+//   of the npm CLI bundled inside @semantic-release/npm. The action never loads that plugin,
+//   because it passes its own plugin list. A job that is red every week gets ignored.
+//
+// Rules:
+// - The full audit is always written to the job summary, so nothing is hidden.
+// - The gate fails only on high/critical advisories in code the action can actually load.
+//   Anything that exists only under node_modules/npm/ is skipped. Moderate and lower never fail it.
+// - Known, accepted issues go in .github/audit-allowlist.json. Each entry names the exact
+//   advisories it covers and has an expiry date. A new advisory, or an expired entry, fails again.
+// - It fails safe: if npm audit errors out (e.g. the registry can't be reached) or returns
+//   unusable output, the gate fails instead of reporting a clean result.
+//
+// Usage: node scripts/audit-gate.js <audit.json> [allowlist.json]
+// Set NPM_AUDIT_EXIT to npm's exit code. 0 and 1 are normal (1 means vulnerabilities were found);
+// anything else fails the gate. Exit codes: 0 passed, 1 a reachable advisory, 2 audit or input error.
 import fs from 'fs'
 
 const GATED = new Set(['high', 'critical'])

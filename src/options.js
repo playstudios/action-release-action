@@ -1,3 +1,21 @@
+// Builds the semantic-release configuration and validates the action's inputs.
+//
+// Why it exists:
+// - v2 hard-coded one configuration for the whole repository. This file turns the v3 inputs
+//   (monorepo, working-directory, prepare-cmd, changelog-file, git-assets, dry-run) into
+//   semantic-release options. With no new inputs set, the result is identical to v2.
+// - In monorepo mode it enables semantic-release-monorepo, so a package's version is computed
+//   only from commits that touched its folder. It also gives each package its own release
+//   commit message and its own GitHub failure issue, so packages don't close each other's issues.
+//
+// What the validation protects against (it runs before any git operation):
+// - tag-prefix: limited to letters, digits and . _ / @ + -. It may not contain '..', '${' or
+//   '@{'. In monorepo mode 'v' and '' are rejected, because every package would get the same tags.
+// - Paths: working-directory, changelog-file and git-assets must stay inside the repository,
+//   including after symlinks are resolved.
+// - prepare-cmd: it runs in a shell with GITHUB_TOKEN in the environment, so only placeholders
+//   derived from version numbers are allowed (${nextRelease.version}, ${nextRelease.gitTag}, ...).
+//   Commit messages and release notes can never reach the shell. Write shell variables as $VAR.
 import fs from 'fs'
 import path from 'path'
 

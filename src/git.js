@@ -1,3 +1,19 @@
+// Runs git for the action, with or without the GitHub token.
+//
+// Why it exists:
+// - v2 ran git through shell strings and relied on whatever credentials actions/checkout left
+//   in .git/config. v3 passes every git argument as a list, so branch and tag names never go
+//   through a shell.
+// - Network commands (fetch, push, ls-remote) get the token for that one command only, through
+//   git's GIT_CONFIG_* environment variables. The token is never written to .git/config and
+//   never appears in the process list. This works whether the workflow's checkout uses
+//   persist-credentials: true or false. An empty first entry clears checkout's saved header, so
+//   git never sends two Authorization headers.
+// - The token and its base64 form are masked in the log and stripped from error messages.
+//
+// Requirement: git 2.31 or newer, the first version that reads GIT_CONFIG_COUNT. Older git
+// would silently ignore the token, so the action checks the version up front and fails with a
+// clear error.
 import { execa } from 'execa'
 import * as core from '@actions/core'
 

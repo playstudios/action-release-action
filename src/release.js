@@ -1,3 +1,25 @@
+// The release flow. It runs on the default branch (main/master); other branches only publish a build.
+//
+// How a release works (same as v2):
+// - Releases happen on a separate release/<branch> branch, e.g. release/main. Each run merges
+//   the default branch into it, then semantic-release commits the changelog/version bump there
+//   and tags that commit.
+// - The floating major tag (e.g. my-chart-1 or v1) is then force-moved to the new release. It is
+//   taken from the release result, so it stays correct when one commit carries tags for several
+//   packages.
+//
+// What v3 adds:
+// - semantic-release runs from working-directory. semantic-release-monorepo reads the current
+//   directory, so in monorepo mode each run releases only that package.
+// - Retry on concurrent releases. When one push touches several packages, their jobs run in
+//   parallel and all push to release/<branch>, so the slower job is rejected or silently skipped.
+//   With release-attempts > 1 the action re-syncs and tries again, but only if the remote branch
+//   moved, and never once its own release commit has landed (that would release twice).
+// - First run: if another job creates release/<branch> at the same moment, continue on that
+//   branch instead of failing.
+// - Each attempt starts from a clean checkout: leftover files and stale local tags from a failed
+//   attempt are discarded.
+// - Merge commits are authored by github-actions[bot]. v2 produced "undefined <undefined>".
 import fs from 'fs'
 import { resolveInside } from './options.js'
 import * as core from '@actions/core'
