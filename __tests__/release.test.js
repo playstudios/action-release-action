@@ -1,5 +1,8 @@
 import { jest } from '@jest/globals'
-import { releaseDefaultBranch } from '../src/release.js'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { releaseDefaultBranch, resolveWorkDir } from '../src/release.js'
 
 // A scripted fake git: `heads` maps a key to a queue of stdout values.
 const makeGit = ({ rev = {}, ancestor = false } = {}) => {
@@ -75,7 +78,7 @@ describe('releaseDefaultBranch', () => {
 
   test('does not retry when the release commit already landed', async () => {
     const { git, gitAuth } = makeGit({
-      rev: { HEAD: ['b1', 'rel'], 'origin/release/main': ['rel'] },
+      rev: { HEAD: ['b1', 'm1', 'rel'], 'origin/release/main': ['rel'] },
       ancestor: true,
     })
     const semanticRelease = jest.fn().mockRejectedValue(new Error('tag push failed'))
@@ -113,5 +116,57 @@ describe('releaseDefaultBranch', () => {
     expect(seen.ctx).toBe('/private/tmp')
     expect(seen.cwd).toMatch(/tmp$/)
     expect(process.cwd()).toBe(before)
+  })
+
+  test('a failed attempt with no release commit of ours (head equals the merge) is retried', async () => {
+    const { git, gitAuth } = makeGit({
+      rev: { HEAD: ['b1', 'm1', 'm1'], 'origin/release/main': ['r2'], 'pkg-1.0.0^{commit}': ['c1'] },
+      ancestor: true,
+    })
+    const semanticRelease = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('push rejected'))
+      .mockResolvedValueOnce({ nextRelease: { version: '1.0.0', gitTag: 'pkg-1.0.0' } })
+    await releaseDefaultBranch({
+      ...base,
+      git,
+      gitAuth,
+      semanticRelease,
+      attempts: 2,
+      sleep: jest.fn().mockResolvedValue(),
+    })
+    expect(semanticRelease).toHaveBeenCalledTimes(2)
+  })
+
+  test('every sync resets and cleans the tree before checking out the release branch', async () => {
+    const { git, gitAuth, calls } = makeGit({ rev: { HEAD: ['b1'], 'origin/release/main': ['b1'] } })
+    await releaseDefaultBranch({ ...base, git, gitAuth, semanticRelease: jest.fn().mockResolvedValue(false) })
+    const names = calls.map((c) => c.filter((a) => a !== '-c' && !/^(user\.|http\.)/.test(a))[0])
+    const checkout = names.indexOf('checkout')
+    expect(names.indexOf('reset')).toBeLessThan(checkout)
+    expect(names.indexOf('clean')).toBeLessThan(checkout)
+    expect(calls.find((c) => c[0] === 'clean')).toEqual(['clean', '-fd'])
+  })
+})
+
+describe('resolveWorkDir', () => {
+  let root
+  beforeAll(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-'))
+    fs.mkdirSync(path.join(root, 'pkg'))
+    fs.writeFileSync(path.join(root, 'file.txt'), 'x')
+  })
+
+  test('defaults to the repo root and resolves sub-folders', () => {
+    expect(resolveWorkDir(root, '')).toBe(root)
+    expect(resolveWorkDir(root, 'pkg')).toBe(path.join(root, 'pkg'))
+  })
+
+  test.each(['missing', 'file.txt'])('rejects %s (not an existing directory)', (wd) => {
+    expect(() => resolveWorkDir(root, wd)).toThrow(/does not exist or is not a directory/)
+  })
+
+  test.each(['../outside', '/etc', 'pkg/../../x'])('rejects %s (outside the repository)', (wd) => {
+    expect(() => resolveWorkDir(root, wd)).toThrow(/working-directory/)
   })
 })

@@ -1,7 +1,7 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { buildOptions, validateInputs, DEFAULT_CHANGELOG } from '../src/options.js'
+import { buildOptions, validateInputs, resolveInside, DEFAULT_CHANGELOG } from '../src/options.js'
 
 // The options object produced by v2 (src/index.js at c9f21ca) for default inputs.
 const v2Options = (branch, tagPrefix = 'v', assets = '') => ({
@@ -35,6 +35,21 @@ describe('buildOptions', () => {
     expect(o.tagFormat).toBe('pkg-${version}')
     const git = o.plugins.find((p) => Array.isArray(p) && p[0] === '@semantic-release/git')
     expect(git[1].message).toBe('chore(release): ${nextRelease.gitTag} [skip ci]\n\n${nextRelease.notes}')
+  })
+
+  test('monorepo sets a per-package failTitle, non-monorepo keeps the plugin default', () => {
+    const gh = (o) => o.plugins.find((p) => Array.isArray(p) && p[0] === '@semantic-release/github')[1]
+    expect(gh(buildOptions({ branch: 'b', tagPrefix: 'kong-resources-', monorepo: true })).failTitle).toBe(
+      'The automated release of kong-resources is failing',
+    )
+    expect(gh(buildOptions({ branch: 'b', tagPrefix: 'a_', monorepo: true })).failTitle).toBe(
+      'The automated release of a is failing',
+    )
+    expect('failTitle' in gh(buildOptions({ branch: 'b', tagPrefix: 'x-' }))).toBe(false)
+  })
+
+  test('empty tag-prefix gives bare version tags', () => {
+    expect(buildOptions({ branch: 'b', tagPrefix: '' }).tagFormat).toBe('${version}')
   })
 
   test('non-monorepo has no extends and no custom message', () => {
@@ -102,6 +117,73 @@ describe('validateInputs', () => {
     expect(() =>
       validateInputs({ monorepo: true, tagPrefix: 'named-', workDir: path.join(dir, 'named') }),
     ).not.toThrow()
+  })
+
+  test.each(['v', ''])("monorepo with prefix '%s' is rejected", (tagPrefix) => {
+    expect(() => validateInputs({ monorepo: true, tagPrefix, workDir: path.join(dir, 'named') })).toThrow(/tag-prefix/)
+  })
+
+  test('empty prefix is fine without monorepo', () => {
+    expect(() => validateInputs({ monorepo: false, tagPrefix: '', workDir: dir })).not.toThrow()
+  })
+
+  test.each(['a b', 'a;b', 'a..b', 'a$b', '${x}', 'a`b', "a'b", 'é'])("tag-prefix '%s' is rejected", (tagPrefix) => {
+    expect(() => validateInputs({ monorepo: false, tagPrefix, workDir: dir })).toThrow(/tag-prefix/)
+  })
+
+  test.each(['v', 'kong-', 'my.pkg_', 'team/pkg-', ''])("tag-prefix '%s' is accepted", (tagPrefix) => {
+    expect(() => validateInputs({ monorepo: false, tagPrefix, workDir: dir })).not.toThrow()
+  })
+
+  test.each(['nextRelease.notes', 'nextRelease.gitHead', 'nextRelease.channel'])(
+    'prepare-cmd using %s is rejected',
+    (p) => {
+      expect(() =>
+        validateInputs({ monorepo: false, tagPrefix: 'v', workDir: dir, prepareCmd: `echo \${${p}}` }),
+      ).toThrow(/prepare-cmd/)
+    },
+  )
+
+  test('prepare-cmd with version and gitTag is accepted', () => {
+    expect(() =>
+      validateInputs({
+        monorepo: false,
+        tagPrefix: 'v',
+        workDir: dir,
+        prepareCmd: 'yq -i \'.version = "${nextRelease.version}"\' Chart.yaml; echo ${nextRelease.gitTag}',
+      }),
+    ).not.toThrow()
+  })
+
+  test.each([
+    ['changelogFile', { changelogFile: '../../CHANGES.md' }],
+    ['changelogFile', { changelogFile: '/etc/passwd' }],
+    ['gitAssets', { gitAssets: 'CHANGELOG.md,../../x' }],
+    ['gitAssets', { gitAssets: '/abs/path' }],
+    ['gitAssets', { gitAssets: '!../../outside' }],
+  ])('%s escaping the repository is rejected', (_n, extra) => {
+    expect(() =>
+      validateInputs({ monorepo: false, tagPrefix: 'v', workDir: path.join(dir, 'named'), repoRoot: dir, ...extra }),
+    ).toThrow(/repository/)
+  })
+
+  test('changelog-file and git-assets inside the repo (relative to working-directory) are accepted', () => {
+    expect(() =>
+      validateInputs({
+        monorepo: false,
+        tagPrefix: 'v',
+        workDir: path.join(dir, 'named'),
+        repoRoot: dir,
+        changelogFile: 'docs/CHANGES.md',
+        gitAssets: 'dist/**, Chart.yaml, ../noname/x.md, !tmp/**',
+      }),
+    ).not.toThrow()
+  })
+
+  test('resolveInside rejects escapes and absolute paths', () => {
+    expect(() => resolveInside('/r', '/r/a', '../../x', 'l')).toThrow(/inside the repository/)
+    expect(() => resolveInside('/r', '/r', '/x', 'l')).toThrow(/absolute/)
+    expect(resolveInside('/r', '/r/a', '../b', 'l')).toBe('/r/b')
   })
 
   test('monorepo with v prefix is rejected', () => {
