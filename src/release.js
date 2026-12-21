@@ -40,7 +40,21 @@ export async function syncReleaseBranch({ git, gitAuth, rb, sha, defaultBranch, 
     await git('checkout', '-B', rb, `origin/${rb}`)
   } else {
     await git('checkout', '-B', rb, sha)
-    if (!dryRun) await gitAuth('push', '-u', 'origin', rb)
+    if (!dryRun) {
+      try {
+        await gitAuth('push', '-u', 'origin', rb)
+      } catch (err) {
+        // On a first run, parallel jobs race to create release/<branch>; the loser is rejected.
+        // If the branch exists now, continue exactly as if it had existed all along.
+        const exists = await gitAuth('fetch', 'origin', rb).then(
+          () => true,
+          () => false,
+        )
+        if (!exists) throw err
+        core.info(`${rb} was created by another job; continuing`)
+        await git('checkout', '-B', rb, `origin/${rb}`)
+      }
+    }
   }
   await git('reset', '--hard')
   const base = (await git('rev-parse', 'HEAD')).stdout.trim()

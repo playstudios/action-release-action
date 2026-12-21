@@ -2,7 +2,7 @@ import { jest } from '@jest/globals'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { releaseDefaultBranch, resolveWorkDir } from '../src/release.js'
+import { releaseDefaultBranch, resolveWorkDir, syncReleaseBranch } from '../src/release.js'
 
 // A scripted fake git: `heads` maps a key to a queue of stdout values.
 const makeGit = ({ rev = {}, ancestor = false } = {}) => {
@@ -148,6 +148,52 @@ describe('releaseDefaultBranch', () => {
     expect(names.indexOf('reset')).toBeLessThan(checkout)
     expect(names.indexOf('clean')).toBeLessThan(checkout)
     expect(calls.find((c) => c[0] === 'clean')).toEqual(['clean', '-fd'])
+  })
+})
+
+describe('syncReleaseBranch creating release/<branch>', () => {
+  const args = { rb: 'release/main', sha: 'abc', defaultBranch: 'main', dryRun: false }
+  // Scripted fake: ls-remote misses; `push` and the follow-up `fetch origin <rb>` are configurable.
+  const makeFake = ({ pushError, fetchOk = true }) => {
+    const calls = []
+    const git = async (...a) => {
+      calls.push(a)
+      return { stdout: a.includes('rev-parse') ? 'h1' : '' }
+    }
+    const gitAuth = async (...a) => {
+      calls.push(a)
+      if (a[0] === 'ls-remote') throw new Error('no such ref')
+      if (a[0] === 'push' && pushError) throw pushError
+      if (a[0] === 'fetch' && a.length === 3 && !fetchOk) throw new Error('missing ref')
+      return { stdout: '' }
+    }
+    return { git, gitAuth, calls }
+  }
+  const checkouts = (calls) => calls.filter((c) => c[0] === 'checkout' && c[1] === '-B').map((c) => c.slice(2))
+
+  test('creates the branch from the default branch sha when the push succeeds', async () => {
+    const { git, gitAuth, calls } = makeFake({})
+    await syncReleaseBranch({ ...args, git, gitAuth })
+    expect(checkouts(calls)).toEqual([['release/main', 'abc']])
+    expect(calls.some((c) => c[0] === 'push')).toBe(true)
+    expect(calls.some((c) => c[0] === 'fetch' && c[2] === 'release/main')).toBe(false)
+  })
+
+  test('continues via the existing-branch path when another job created it first', async () => {
+    const { git, gitAuth, calls } = makeFake({ pushError: new Error('cannot lock ref') })
+    const result = await syncReleaseBranch({ ...args, git, gitAuth })
+    expect(checkouts(calls)).toEqual([
+      ['release/main', 'abc'],
+      ['release/main', 'origin/release/main'],
+    ])
+    expect(calls.some((c) => c[0] === 'fetch' && c[1] === 'origin' && c[2] === 'release/main')).toBe(true)
+    expect(calls.some((c) => c.includes('merge') && c.includes('abc'))).toBe(true)
+    expect(result).toEqual({ base: 'h1', merged: 'h1' })
+  })
+
+  test('rethrows the push error when the branch still does not exist', async () => {
+    const { git, gitAuth } = makeFake({ pushError: new Error('permission denied'), fetchOk: false })
+    await expect(syncReleaseBranch({ ...args, git, gitAuth })).rejects.toThrow('permission denied')
   })
 })
 

@@ -6,7 +6,7 @@ import { jest } from '@jest/globals'
 import semanticRelease from 'semantic-release'
 import { buildOptions } from '../src/options.js'
 import { createGit } from '../src/git.js'
-import { releaseDefaultBranch } from '../src/release.js'
+import { releaseDefaultBranch, syncReleaseBranch } from '../src/release.js'
 
 jest.setTimeout(120000)
 
@@ -128,5 +128,57 @@ describe('monorepo release against a file:// remote', () => {
     const changelog = sh(remote, 'show', 'release/main:pkg-b/CHANGELOG.md')
     expect(changelog).toContain('first feature in b')
     expect(changelog).not.toContain('feature in a')
+  })
+})
+
+describe('first run: a rival job creates release/main between the existence check and the push', () => {
+  test('the loser continues on the rival branch instead of failing', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mono-first-'))
+    const remote = path.join(root, 'remote.git')
+    const work = path.join(root, 'work')
+    execFileSync('git', ['init', '--bare', '-b', 'main', remote])
+    execFileSync('git', ['clone', `file://${remote}`, work], { stdio: 'ignore' })
+    sh(work, 'config', 'user.name', 'tester')
+    sh(work, 'config', 'user.email', 'tester@example.com')
+    sh(work, 'checkout', '-b', 'main')
+    fs.writeFileSync(path.join(work, 'a.txt'), 'a\n')
+    sh(work, 'add', '-A')
+    sh(work, 'commit', '-m', 'chore: init')
+    sh(work, 'push', '-u', 'origin', 'main')
+    const sha = sh(work, 'rev-parse', 'HEAD')
+
+    const { git, gitAuth } = createGit({ repoRoot: work, token: 'unused', run: undefined, mask: () => {} })
+    let raced = false
+    const racingAuth = async (...args) => {
+      if (args[0] === 'push' && !raced) {
+        raced = true
+        // The rival wins: release/main appears on the remote with its own commit on top of main.
+        const rival = path.join(root, 'rival')
+        execFileSync('git', ['clone', '-b', 'main', `file://${remote}`, rival], { stdio: 'ignore' })
+        sh(rival, 'config', 'user.name', 'rival')
+        sh(rival, 'config', 'user.email', 'rival@example.com')
+        fs.writeFileSync(path.join(rival, 'rival.txt'), 'r\n')
+        sh(rival, 'add', '-A')
+        sh(rival, 'commit', '-m', 'chore: rival')
+        sh(rival, 'push', 'origin', 'HEAD:refs/heads/release/main')
+      }
+      return gitAuth(...args)
+    }
+    const rivalHead = () => sh(remote, 'rev-parse', 'release/main')
+
+    const { base, merged } = await syncReleaseBranch({
+      git,
+      gitAuth: racingAuth,
+      rb: 'release/main',
+      sha,
+      defaultBranch: 'main',
+      dryRun: false,
+    })
+    expect(raced).toBe(true)
+    expect(base).toBe(rivalHead())
+    expect(base).not.toBe(sha)
+    expect(sh(work, 'rev-parse', 'HEAD')).toBe(merged)
+    expect(sh(work, 'branch', '--show-current')).toBe('release/main')
+    expect(fs.existsSync(path.join(work, 'rival.txt'))).toBe(true)
   })
 })
