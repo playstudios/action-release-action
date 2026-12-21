@@ -35,7 +35,7 @@ const clean = async () => {
   if (ref.data) {
     core.info(`deleting release branch ${ref.data.ref}`)
     await octokit.rest.git.deleteRef({ ...github.context.repo, ref: `heads/${branch}` })
-  } else if (ref.status === '404') {
+  } else if (ref.status === 404) {
     core.info('release branch of deleted branch not found')
   } else {
     throw ref
@@ -56,10 +56,13 @@ const release = async () => {
     return
   }
 
-  const tagPrefix = core.getInput('tag-prefix') || 'v'
+  const tagPrefix = core.getInput('tag-prefix')
   const monorepo = core.getBooleanInput('monorepo')
   const workDir = resolveWorkDir(repoRoot, core.getInput('working-directory'))
-  validateInputs({ monorepo, tagPrefix, workDir })
+  const prepareCmd = core.getInput('prepare-cmd')
+  const changelogFile = core.getInput('changelog-file') || DEFAULT_CHANGELOG
+  const gitAssets = core.getInput('git-assets')
+  validateInputs({ monorepo, tagPrefix, workDir, repoRoot, prepareCmd, changelogFile, gitAssets })
 
   const attempts = Math.max(1, parseInt(core.getInput('release-attempts'), 10) || 1)
   const dryRun = core.getBooleanInput('dry-run')
@@ -68,9 +71,9 @@ const release = async () => {
     tagPrefix,
     assets: core.getInput('assets'),
     monorepo,
-    prepareCmd: core.getInput('prepare-cmd'),
-    changelogFile: core.getInput('changelog-file') || DEFAULT_CHANGELOG,
-    gitAssets: core.getInput('git-assets'),
+    prepareCmd,
+    changelogFile,
+    gitAssets,
     dryRun,
   })
 

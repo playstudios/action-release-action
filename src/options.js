@@ -34,10 +34,17 @@ export function buildOptions({
     gitConfig.message = 'chore(release): ${nextRelease.gitTag} [skip ci]\n\n${nextRelease.notes}'
   }
 
+  const githubConfig = { assets: assets ? assets.split(',').map((asset) => asset.trim()) : [] }
+  if (monorepo) {
+    // @semantic-release/github finds its failure issue by title; without a per-package title one
+    // package's successful release would close another package's failure issue.
+    githubConfig.failTitle = `The automated release of ${tagPrefix.replace(/[-_.]+$/, '')} is failing`
+  }
+
   const plugins = [
     '@semantic-release/commit-analyzer',
     '@semantic-release/release-notes-generator',
-    ['@semantic-release/github', { assets: assets ? assets.split(',').map((asset) => asset.trim()) : [] }],
+    ['@semantic-release/github', githubConfig],
     changelogPlugin,
   ]
   if (prepareCmd) plugins.push(['@semantic-release/exec', { prepareCmd }])
@@ -55,12 +62,55 @@ export function buildOptions({
   return options
 }
 
-/** Throws an Error with a user-facing message when the inputs cannot work. */
-export function validateInputs({ monorepo, tagPrefix, workDir }) {
+const TAG_PREFIX_PATTERN = /^[A-Za-z0-9._/-]*$/
+const FORBIDDEN_PREPARE_PLACEHOLDERS = ['nextRelease.notes', 'nextRelease.gitHead', 'nextRelease.channel']
+
+/**
+ * Resolve `rel` against `base` and require the result to stay inside `repoRoot`.
+ * Absolute paths and paths escaping the repository root are rejected.
+ */
+export function resolveInside(repoRoot, base, rel, label) {
+  if (path.isAbsolute(rel) || path.win32.isAbsolute(rel)) {
+    throw new Error(`${label} must be relative to the repository, got an absolute path: ${rel}`)
+  }
+  const resolved = path.resolve(base, rel)
+  const relative = path.relative(repoRoot, resolved)
+  if (relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw new Error(`${label} must stay inside the repository, '${rel}' resolves outside it`)
+  }
+  return resolved
+}
+
+/** Throws an Error with a user-facing message when the inputs cannot work or are unsafe. */
+export function validateInputs({
+  monorepo,
+  tagPrefix,
+  workDir,
+  repoRoot,
+  prepareCmd = '',
+  changelogFile = '',
+  gitAssets = '',
+}) {
+  if (!TAG_PREFIX_PATTERN.test(tagPrefix) || tagPrefix.includes('..') || tagPrefix.includes('${')) {
+    throw new Error(`tag-prefix '${tagPrefix}' may only contain letters, digits, '.', '_', '/' and '-' (no '..')`)
+  }
+  for (const placeholder of FORBIDDEN_PREPARE_PLACEHOLDERS) {
+    if (prepareCmd.includes(placeholder)) {
+      throw new Error(
+        `prepare-cmd must not use \${${placeholder}}: its value derives from commit data and would be shell-injected; use only \${nextRelease.version} or \${nextRelease.gitTag}`,
+      )
+    }
+  }
+  if (repoRoot) {
+    if (changelogFile) resolveInside(repoRoot, workDir, changelogFile, 'changelog-file')
+    for (const asset of splitList(gitAssets)) {
+      resolveInside(repoRoot, workDir, asset.replace(/^!/, ''), `git-assets entry '${asset}'`)
+    }
+  }
   if (!monorepo) return
-  if (tagPrefix === 'v') {
+  if (tagPrefix === 'v' || tagPrefix === '') {
     throw new Error(
-      "monorepo: true requires a package-specific 'tag-prefix' (e.g. 'my-chart-'); the default 'v' would make every package collide on vX.Y.Z tags",
+      `monorepo: true requires a package-specific 'tag-prefix' (e.g. 'my-chart-'); '${tagPrefix}' would make every package collide on the same tags`,
     )
   }
   const pkgPath = path.join(workDir, 'package.json')

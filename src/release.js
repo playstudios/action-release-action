@@ -1,4 +1,5 @@
-import path from 'path'
+import fs from 'fs'
+import { resolveInside } from './options.js'
 import * as core from '@actions/core'
 
 export const BOT_NAME = 'github-actions[bot]'
@@ -24,8 +25,15 @@ export async function withCwd(dir, fn) {
 
 const identity = ['-c', `user.name=${BOT_NAME}`, '-c', `user.email=${BOT_EMAIL}`]
 
-/** Bring release/<branch> up to date with the default branch. Returns the branch head before the merge. */
+/**
+ * Bring release/<branch> up to date with the default branch.
+ * Returns the branch head before the merge (`base`) and after it (`merged`).
+ */
 export async function syncReleaseBranch({ git, gitAuth, rb, sha, defaultBranch, dryRun }) {
+  // A failed earlier attempt may have left a dirty tree or untracked files; git clean runs
+  // inside the checkout (build output was stashed with -u and is restored below).
+  await git('reset', '--hard')
+  await git('clean', '-fd')
   await gitAuth('fetch', 'origin', '--prune', '--prune-tags', '--force') // drops tags left by a failed attempt
   const remote = await gitAuth('ls-remote', '--exit-code', '--heads', 'origin', rb).catch(() => null)
   if (remote) {
@@ -42,7 +50,8 @@ export async function syncReleaseBranch({ git, gitAuth, rb, sha, defaultBranch, 
   } catch (err) {
     core.warning(`couldnt checkout anything from the stash, continuing\n\n${err.shortMessage || err.message}`)
   }
-  return base
+  const merged = (await git('rev-parse', 'HEAD')).stdout.trim()
+  return { base, merged }
 }
 
 /**
@@ -68,7 +77,7 @@ export async function releaseDefaultBranch({
 
   let result
   for (let attempt = 1; attempt <= attempts; attempt++) {
-    const base = await syncReleaseBranch({ git, gitAuth, rb, sha, defaultBranch, dryRun })
+    const { base, merged } = await syncReleaseBranch({ git, gitAuth, rb, sha, defaultBranch, dryRun })
     let error
     result = undefined
     try {
@@ -93,7 +102,7 @@ export async function releaseDefaultBranch({
     const head = (await git('rev-parse', 'HEAD')).stdout.trim()
     const remoteHead = (await git('rev-parse', `origin/${rb}`)).stdout.trim()
     const landed =
-      head !== base &&
+      head !== merged &&
       (await git('merge-base', '--is-ancestor', 'HEAD', `origin/${rb}`).then(
         () => true,
         () => false,
@@ -134,4 +143,11 @@ export async function releaseOtherBranch({ git, gitAuth, rb }) {
   await gitAuth('push', '-f', 'origin', `HEAD:${rb}`)
 }
 
-export const resolveWorkDir = (repoRoot, workingDirectory) => path.resolve(repoRoot, workingDirectory || '.')
+/** Resolve working-directory inside the repo root; it must exist and be a directory. */
+export const resolveWorkDir = (repoRoot, workingDirectory) => {
+  const workDir = resolveInside(repoRoot, repoRoot, workingDirectory || '.', 'working-directory')
+  if (!fs.existsSync(workDir) || !fs.statSync(workDir).isDirectory()) {
+    throw new Error(`working-directory '${workingDirectory}' does not exist or is not a directory (${workDir})`)
+  }
+  return workDir
+}
