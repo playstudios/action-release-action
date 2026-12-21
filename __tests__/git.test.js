@@ -2,7 +2,7 @@ import { jest } from '@jest/globals'
 
 const debug = jest.fn()
 jest.unstable_mockModule('@actions/core', () => ({ debug, setSecret: jest.fn() }))
-const { createGit, gitAuthEnv } = await import('../src/git.js')
+const { createGit, gitAuthEnv, parseGitVersion, assertGitVersion } = await import('../src/git.js')
 
 const B64 = Buffer.from('x-access-token:tok').toString('base64')
 
@@ -91,5 +91,29 @@ describe('createGit', () => {
       expect(text).not.toContain(B64)
     }
     expect(caught.message).not.toContain('tok')
+  })
+})
+
+describe('git version check', () => {
+  test.each([
+    ['git version 2.39.5 (Apple Git-154)', [2, 39]],
+    ['git version 2.31.0', [2, 31]],
+    ['git version 2.43.0.windows.1', [2, 43]],
+    ['garbage', null],
+    ['', null],
+  ])('parseGitVersion(%j)', (out, expected) => {
+    expect(parseGitVersion(out)).toEqual(expected)
+  })
+
+  test.each(['git version 2.31.0', 'git version 2.50.1', 'git version 3.0.0'])('%s is accepted', async (stdout) => {
+    await expect(assertGitVersion(async () => ({ stdout }))).resolves.toBeUndefined()
+  })
+
+  test.each(['git version 2.30.9', 'git version 1.9.5'])('%s is rejected with a clear error', async (stdout) => {
+    await expect(assertGitVersion(async () => ({ stdout }))).rejects.toThrow(/git 2\.31 or newer is required/)
+  })
+
+  test('unparseable output is rejected', async () => {
+    await expect(assertGitVersion(async () => ({ stdout: 'nope' }))).rejects.toThrow(/could not parse/)
   })
 })

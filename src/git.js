@@ -1,6 +1,27 @@
 import { execa } from 'execa'
 import * as core from '@actions/core'
 
+export const MIN_GIT_VERSION = [2, 31]
+
+/** Parse the output of `git --version` (e.g. 'git version 2.39.5 (Apple Git-154)') into [major, minor]. */
+export const parseGitVersion = (output) => {
+  const match = /git version (\d+)\.(\d+)/.exec(output || '')
+  return match ? [Number(match[1]), Number(match[2])] : null
+}
+
+/** Throws unless the git on PATH supports GIT_CONFIG_COUNT (git >= 2.31). Runs before any network operation. */
+export const assertGitVersion = async (run = (...args) => execa(...args)) => {
+  const { stdout } = await run('git', ['--version'])
+  const version = parseGitVersion(stdout)
+  const [major, minor] = MIN_GIT_VERSION
+  if (!version) throw new Error(`could not parse the git version from '${stdout}'`)
+  if (version[0] < major || (version[0] === major && version[1] < minor)) {
+    throw new Error(
+      `git ${major}.${minor} or newer is required (GIT_CONFIG_COUNT is used for authentication), found ${version.join('.')}`,
+    )
+  }
+}
+
 /**
  * Per-command authentication via git's environment config (GIT_CONFIG_COUNT/KEY_n/VALUE_n), so the
  * credential is neither written to .git/config nor visible in the process argument list. The empty

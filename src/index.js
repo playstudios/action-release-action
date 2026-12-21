@@ -3,7 +3,7 @@ import * as core from '@actions/core'
 import * as github from '@actions/github'
 import semanticRelease from 'semantic-release'
 import { buildOptions, validateInputs, DEFAULT_CHANGELOG } from './options.js'
-import { createGit } from './git.js'
+import { createGit, assertGitVersion } from './git.js'
 import { releaseDefaultBranch, releaseOtherBranch, resolveWorkDir } from './release.js'
 
 export default async function releaseActionMain() {
@@ -46,6 +46,8 @@ const release = async () => {
   const rb = github.context.ref.replace(/^refs\/heads/, 'release')
   core.info(`current ref is ${rb}`)
   const token = core.getInput('repo-token')
+
+  await assertGitVersion()
 
   const workspace = process.env.GITHUB_WORKSPACE || process.cwd()
   const repoRoot = (await execa('git', ['rev-parse', '--show-toplevel'], { cwd: workspace })).stdout.trim()

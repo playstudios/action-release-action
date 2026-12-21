@@ -18,6 +18,7 @@ const github = {
   getOctokit: jest.fn(),
 }
 const execa = jest.fn()
+const assertGitVersion = jest.fn().mockResolvedValue(undefined)
 const releaseDefaultBranch = jest.fn().mockResolvedValue(undefined)
 const releaseOtherBranch = jest.fn().mockResolvedValue(undefined)
 const realRelease = await import('../src/release.js')
@@ -28,6 +29,7 @@ jest.unstable_mockModule('execa', () => ({ execa }))
 jest.unstable_mockModule('semantic-release', () => ({ default: jest.fn() }))
 jest.unstable_mockModule('../src/git.js', () => ({
   createGit: () => ({ git: jest.fn(), gitAuth: jest.fn() }),
+  assertGitVersion,
 }))
 jest.unstable_mockModule('../src/release.js', () => ({
   ...realRelease,
