@@ -24,7 +24,9 @@ export function buildOptions({
   dryRun = false,
 }) {
   const changelogPlugin =
-    changelogFile === DEFAULT_CHANGELOG ? '@semantic-release/changelog' : ['@semantic-release/changelog', { changelogFile }]
+    changelogFile === DEFAULT_CHANGELOG
+      ? '@semantic-release/changelog'
+      : ['@semantic-release/changelog', { changelogFile }]
 
   const gitConfig = { assets: gitAssets.trim() ? splitList(gitAssets) : ['dist/**', changelogFile] }
   if (monorepo) {
@@ -63,7 +65,9 @@ export function validateInputs({ monorepo, tagPrefix, workDir }) {
   }
   const pkgPath = path.join(workDir, 'package.json')
   if (!fs.existsSync(pkgPath)) {
-    throw new Error(`monorepo: true requires ${pkgPath} to exist (semantic-release-monorepo reads the package name from it)`)
+    throw new Error(
+      `monorepo: true requires ${pkgPath} to exist (semantic-release-monorepo reads the package name from it)`,
+    )
   }
   let pkg
   try {

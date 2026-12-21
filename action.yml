@@ -16,7 +16,35 @@ inputs:
     description: The glob pattern to use to find assets to upload to the release
     required: false
     default: ''
+  working-directory:
+    description: Directory, relative to the repository root, where semantic-release runs. Changelog, git assets and prepare-cmd resolve relative to it.
+    required: false
+    default: '.'
+  monorepo:
+    description: Release a single package from a monorepo sub-folder using semantic-release-monorepo. Requires working-directory/package.json with a name and a tag-prefix other than 'v'.
+    required: false
+    default: 'false'
+  prepare-cmd:
+    description: Shell command run during the prepare step (via @semantic-release/exec) before the release commit, e.g. to bump a version file. lodash placeholders such as ${nextRelease.version} are supported.
+    required: false
+    default: ''
+  changelog-file:
+    description: Changelog file, relative to working-directory.
+    required: false
+    default: 'CHANGELOG.md'
+  git-assets:
+    description: Comma-separated globs committed in the release commit (@semantic-release/git assets). Empty means dist/** and the changelog file.
+    required: false
+    default: ''
+  release-attempts:
+    description: Maximum attempts when release/<branch> is moved by another job during an attempt. 1 disables retries.
+    required: false
+    default: '1'
+  dry-run:
+    description: Run semantic-release in dry-run mode. Nothing is pushed or published and the floating tag is not moved.
+    required: false
+    default: 'false'
 
 runs:
-  using: node20
+  using: node24
   main: index.js

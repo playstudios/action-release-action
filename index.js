@@ -1,23 +1,24 @@
-import { fileURLToPath } from 'url';
+import { fileURLToPath } from 'url'
 import { dirname, resolve } from 'path'
-import { exec } from "./src/exec.js"
+import { exec } from './src/exec.js'
 
 const run = async () => {
-  // Install Dependencies
+  // Install dependencies from the committed lockfile. `npm ci` fails when package.json and the
+  // lockfile disagree, and --ignore-scripts matters because this step runs with the token in env.
   {
-    const __dirname = dirname(fileURLToPath(import.meta.url));
-    const { error, stdout, _ } = await exec('npm install && npm --loglevel error ci --only=prod', {
+    const __dirname = dirname(fileURLToPath(import.meta.url))
+    const { stdout, stderr } = await exec('npm ci --omit=dev --ignore-scripts --no-audit --no-fund', {
       cwd: resolve(__dirname),
     })
     console.log(stdout)
-    if (error) {
-      console.log('Got ERROR')
-      return Promise.reject(error)
-    }
+    if (stderr) console.log(stderr)
   }
 
   const { default: releaseActionMain } = await import('./src/index.js')
-  releaseActionMain()
+  await releaseActionMain()
 }
 
-run().catch(console.error)
+run().catch((error) => {
+  console.error(error)
+  process.exitCode = 1
+})

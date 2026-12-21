@@ -1,0 +1,129 @@
+import path from 'path'
+import * as core from '@actions/core'
+
+export const BOT_NAME = 'github-actions[bot]'
+export const BOT_EMAIL = '41898282+github-actions[bot]@users.noreply.github.com'
+
+const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** Name of the floating major tag for a release, or null for prereleases. */
+export const floatingTag = (tagPrefix, version) => {
+  if (version.includes('-')) return null
+  return `${tagPrefix}${version.split('.')[0]}`
+}
+
+export async function withCwd(dir, fn) {
+  const previous = process.cwd()
+  process.chdir(dir)
+  try {
+    return await fn()
+  } finally {
+    process.chdir(previous)
+  }
+}
+
+const identity = ['-c', `user.name=${BOT_NAME}`, '-c', `user.email=${BOT_EMAIL}`]
+
+/** Bring release/<branch> up to date with the default branch. Returns the branch head before the merge. */
+export async function syncReleaseBranch({ git, gitAuth, rb, sha, defaultBranch, dryRun }) {
+  await gitAuth('fetch', 'origin', '--prune', '--prune-tags', '--force') // drops tags left by a failed attempt
+  const remote = await gitAuth('ls-remote', '--exit-code', '--heads', 'origin', rb).catch(() => null)
+  if (remote) {
+    await git('checkout', '-B', rb, `origin/${rb}`)
+  } else {
+    await git('checkout', '-B', rb, sha)
+    if (!dryRun) await gitAuth('push', '-u', 'origin', rb)
+  }
+  await git('reset', '--hard')
+  const base = (await git('rev-parse', 'HEAD')).stdout.trim()
+  await git(...identity, 'merge', sha, '-m', `Merge branch '${defaultBranch}' into ${rb}`)
+  try {
+    await git('checkout', 'stash^3', '.') // v2 behaviour: restore untracked build output
+  } catch (err) {
+    core.warning(`couldnt checkout anything from the stash, continuing\n\n${err.shortMessage || err.message}`)
+  }
+  return base
+}
+
+/**
+ * Release from the default branch: sync release/<branch>, run semantic-release, retry when the
+ * remote branch moves under us, then push the floating major tag.
+ */
+export async function releaseDefaultBranch({
+  git,
+  gitAuth,
+  rb,
+  sha,
+  defaultBranch,
+  workDir,
+  options,
+  env,
+  attempts = 1,
+  dryRun = false,
+  tagPrefix = 'v',
+  semanticRelease,
+  sleep = defaultSleep,
+}) {
+  await git('stash', '-u')
+
+  let result
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const base = await syncReleaseBranch({ git, gitAuth, rb, sha, defaultBranch, dryRun })
+    let error
+    result = undefined
+    try {
+      result = await withCwd(workDir, () => semanticRelease(options, { cwd: workDir, env }))
+    } catch (e) {
+      error = e
+    }
+    if (result) break // the tag is pushed only after the release commit landed
+
+    // Retry only when the remote moved under us. Charts release in parallel (separate
+    // concurrency groups) and all push to release/<branch>, so the loser is rejected on
+    // push or skipped by semantic-release as "behind the remote".
+    await gitAuth('fetch', 'origin', rb, '--tags', '--force')
+    const head = (await git('rev-parse', 'HEAD')).stdout.trim()
+    const remoteHead = (await git('rev-parse', `origin/${rb}`)).stdout.trim()
+    const landed =
+      head !== base &&
+      (await git('merge-base', '--is-ancestor', 'HEAD', `origin/${rb}`).then(
+        () => true,
+        () => false,
+      ))
+    if (error && landed) throw error // our release commit is on the remote: retrying would release twice
+    const moved = remoteHead !== base
+    if (!moved || attempt === attempts) {
+      if (error) throw error
+      return result
+    }
+    core.warning(
+      `${rb} moved during attempt ${attempt}/${attempts}; retrying${error ? ` (error was: ${error.message})` : ''}`,
+    )
+    await sleep(5000 + Math.random() * 10000)
+  }
+
+  if (result?.nextRelease && !dryRun) {
+    const { version, gitTag } = result.nextRelease
+    const floating = floatingTag(tagPrefix, version)
+    if (floating) {
+      const tagSha = (await git('rev-parse', `${gitTag}^{commit}`)).stdout.trim()
+      await gitAuth('push', '-f', 'origin', `${tagSha}:refs/tags/${floating}`)
+    }
+  }
+  return result
+}
+
+/** Non-default branches publish the built action to release/<branch> as-is. */
+export async function releaseOtherBranch({ git, gitAuth, rb }) {
+  await git('add', '-A')
+  try {
+    await git(...identity, 'commit', '-m', 'chore(release): generate dist files')
+  } catch (e) {
+    core.warning(
+      `i've tried to commit something but it didn't work, is there actually anything to commit?\n\n ${e.shortMessage || e.message}`,
+    )
+  }
+  await gitAuth('push', '-f', 'origin', `HEAD:${rb}`)
+}
+
+export const resolveWorkDir = (repoRoot, workingDirectory) => path.resolve(repoRoot, workingDirectory || '.')

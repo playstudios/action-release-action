@@ -99,15 +99,21 @@ describe('validateInputs', () => {
   })
 
   test('monorepo with prefix and named package is valid', () => {
-    expect(() => validateInputs({ monorepo: true, tagPrefix: 'named-', workDir: path.join(dir, 'named') })).not.toThrow()
+    expect(() =>
+      validateInputs({ monorepo: true, tagPrefix: 'named-', workDir: path.join(dir, 'named') }),
+    ).not.toThrow()
   })
 
   test('monorepo with v prefix is rejected', () => {
-    expect(() => validateInputs({ monorepo: true, tagPrefix: 'v', workDir: path.join(dir, 'named') })).toThrow(/tag-prefix/)
+    expect(() => validateInputs({ monorepo: true, tagPrefix: 'v', workDir: path.join(dir, 'named') })).toThrow(
+      /tag-prefix/,
+    )
   })
 
   test('monorepo without package.json is rejected', () => {
-    expect(() => validateInputs({ monorepo: true, tagPrefix: 'x-', workDir: path.join(dir, 'nopkg') })).toThrow(/package\.json/)
+    expect(() => validateInputs({ monorepo: true, tagPrefix: 'x-', workDir: path.join(dir, 'nopkg') })).toThrow(
+      /package\.json/,
+    )
   })
 
   test('monorepo package.json without name is rejected', () => {

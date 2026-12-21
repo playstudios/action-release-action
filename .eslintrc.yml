@@ -13,7 +13,12 @@ rules:
   github/no-then: off
   import/no-commonjs: off
   import/no-namespace: off
+  import/extensions: off # native ESM requires explicit file extensions
+  i18n-text/no-en: off
 overrides:
+  - files: 'index.js'
+    rules:
+      no-console: off
   - files: '**/*.test.js'
     plugins:
       - jest
