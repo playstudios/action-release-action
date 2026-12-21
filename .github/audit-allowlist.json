@@ -1,0 +1,34 @@
+[
+  {
+    "package": "undici",
+    "reason": "Reached via @actions/github 6.x (pinned). The fix requires the @actions/github 9.x major upgrade, tracked as a follow-up. Parent packages reported via undici (for example @actions/github, @actions/http-client) need their own entry if they are ever flagged high/critical. Covers only the listed advisories; any other high/critical advisory for this package still fails the gate.",
+    "expires": "2027-03-31",
+    "advisories": [
+      "GHSA-g9mf-h72j-4rw9",
+      "GHSA-2mjp-6q6p-2qxm",
+      "GHSA-vrm6-8vpv-qv8q",
+      "GHSA-v9p9-hfj2-hcw8",
+      "GHSA-4992-7rv2-5pvq",
+      "GHSA-p88m-4jfj-68fv",
+      "GHSA-g8m3-5g58-fq7m",
+      "GHSA-8xcm-r25x-g524",
+      "GHSA-m8rv-5g2x-5cg5",
+      "GHSA-v3r7-h72x-cjcm",
+      "GHSA-35p6-xmwp-9g52",
+      "GHSA-r53p-7pc4-xj5r",
+      "GHSA-2m5v-pch6-74hx",
+      "GHSA-qrxm-fqhp-jwvm",
+      "GHSA-9fm3-97px-rjf6",
+      "GHSA-vxpw-j846-p89q"
+    ]
+  },
+  {
+    "package": "@fastify/busboy",
+    "reason": "Reached via undici <- @actions/github 6.x (pinned). The fix requires the @actions/github 9.x major upgrade, tracked as a follow-up. Parent packages reported via undici (for example @actions/github, @actions/http-client) need their own entry if they are ever flagged high/critical. Covers only the listed advisories; any other high/critical advisory for this package still fails the gate.",
+    "expires": "2027-03-31",
+    "advisories": [
+      "GHSA-x8mw-p69m-v3mx",
+      "GHSA-gxm5-99cw-xjw9"
+    ]
+  }
+]

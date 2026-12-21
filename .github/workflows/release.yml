@@ -4,17 +4,24 @@ on:
     branches-ignore:
       - release/**
 
+permissions: {}
+
 jobs:
   release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
+          persist-credentials: false # v3 authenticates its own git commands
       - name: Build
         run: |
           echo ::group::install deps
-          npm install --legacy-peer-deps #because of a NPM bug
+          npm ci --ignore-scripts --no-audit --no-fund # .npmrc sets legacy-peer-deps
           echo ::group::lint
           npm run lint
           echo ::group::test
