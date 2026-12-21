@@ -1,0 +1,29 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches-ignore:
+      - release/**
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+      - name: Install (lockfile must be in sync with package.json)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify the semantic-release / semantic-release-monorepo pin pair
+        # Non-zero when either is missing, a different version, or duplicated at another version.
+        run: npm ls semantic-release-monorepo@8.0.2 semantic-release@24.2.9
+      - name: Lint
+        run: npm run lint
+      - name: Test
+        run: npm test

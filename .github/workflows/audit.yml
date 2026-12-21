@@ -1,0 +1,33 @@
+name: Audit
+on:
+  schedule:
+    - cron: '17 6 * * 1' # weekly, Mondays
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+      - name: Install
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Audit runtime dependencies (report)
+        # The pinned dependency set does not move on its own, so new advisories are only caught here.
+        # npm audit exits 1 when it finds vulnerabilities (the gate decides); any other exit code means
+        # the audit itself failed, so its code is handed to the gate instead of being swallowed.
+        run: |
+          set +e
+          npm audit --omit=dev --json > audit.json
+          echo "NPM_AUDIT_EXIT=$?" >> "$GITHUB_ENV"
+      - name: Gate on reachable high/critical advisories
+        # Fails on high/critical advisories that are reachable (not only under node_modules/npm) and
+        # not covered by an unexpired entry in .github/audit-allowlist.json. Moderate never gates.
+        run: node scripts/audit-gate.js audit.json .github/audit-allowlist.json
