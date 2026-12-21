@@ -110,49 +110,100 @@ describe('validateInputs', () => {
   })
 
   test('non-monorepo never validates package.json', () => {
-    expect(() => validateInputs({ monorepo: false, tagPrefix: 'v', workDir: path.join(dir, 'nopkg') })).not.toThrow()
+    expect(() =>
+      validateInputs({ monorepo: false, tagPrefix: 'v', workDir: path.join(dir, 'nopkg'), repoRoot: dir }),
+    ).not.toThrow()
   })
 
   test('monorepo with prefix and named package is valid', () => {
     expect(() =>
-      validateInputs({ monorepo: true, tagPrefix: 'named-', workDir: path.join(dir, 'named') }),
+      validateInputs({ monorepo: true, tagPrefix: 'named-', workDir: path.join(dir, 'named'), repoRoot: dir }),
     ).not.toThrow()
   })
 
   test.each(['v', ''])("monorepo with prefix '%s' is rejected", (tagPrefix) => {
-    expect(() => validateInputs({ monorepo: true, tagPrefix, workDir: path.join(dir, 'named') })).toThrow(/tag-prefix/)
+    expect(() =>
+      validateInputs({ monorepo: true, tagPrefix, workDir: path.join(dir, 'named'), repoRoot: dir }),
+    ).toThrow(/tag-prefix/)
   })
 
   test('empty prefix is fine without monorepo', () => {
-    expect(() => validateInputs({ monorepo: false, tagPrefix: '', workDir: dir })).not.toThrow()
+    expect(() => validateInputs({ monorepo: false, tagPrefix: '', workDir: dir, repoRoot: dir })).not.toThrow()
   })
 
-  test.each(['a b', 'a;b', 'a..b', 'a$b', '${x}', 'a`b', "a'b", 'é'])("tag-prefix '%s' is rejected", (tagPrefix) => {
-    expect(() => validateInputs({ monorepo: false, tagPrefix, workDir: dir })).toThrow(/tag-prefix/)
+  test.each([
+    'a b',
+    'a;b',
+    'a..b',
+    'a$b',
+    '${x}',
+    'a`b',
+    "a'b",
+    'é',
+    'pkg@{',
+    '@{u}',
+    'a~b',
+    'a^b',
+    'a:b',
+    'a?b',
+    'a*b',
+    'a[b',
+    'a\\b',
+  ])("tag-prefix '%s' is rejected", (tagPrefix) => {
+    expect(() => validateInputs({ monorepo: false, tagPrefix, workDir: dir, repoRoot: dir })).toThrow(/tag-prefix/)
   })
 
-  test.each(['v', 'kong-', 'my.pkg_', 'team/pkg-', ''])("tag-prefix '%s' is accepted", (tagPrefix) => {
-    expect(() => validateInputs({ monorepo: false, tagPrefix, workDir: dir })).not.toThrow()
-  })
-
-  test.each(['nextRelease.notes', 'nextRelease.gitHead', 'nextRelease.channel'])(
-    'prepare-cmd using %s is rejected',
-    (p) => {
-      expect(() =>
-        validateInputs({ monorepo: false, tagPrefix: 'v', workDir: dir, prepareCmd: `echo \${${p}}` }),
-      ).toThrow(/prepare-cmd/)
+  test.each(['v', 'kong-', 'my.pkg_', 'team/pkg-', '', 'my-pkg@', '@scope/pkg@', 'pkg+'])(
+    "tag-prefix '%s' is accepted",
+    (tagPrefix) => {
+      expect(() => validateInputs({ monorepo: false, tagPrefix, workDir: dir, repoRoot: dir })).not.toThrow()
     },
   )
 
-  test('prepare-cmd with version and gitTag is accepted', () => {
-    expect(() =>
-      validateInputs({
-        monorepo: false,
-        tagPrefix: 'v',
-        workDir: dir,
-        prepareCmd: 'yq -i \'.version = "${nextRelease.version}"\' Chart.yaml; echo ${nextRelease.gitTag}',
-      }),
-    ).not.toThrow()
+  const prepare = (prepareCmd) => () =>
+    validateInputs({ monorepo: false, tagPrefix: 'v', workDir: dir, repoRoot: dir, prepareCmd })
+
+  test.each([
+    'echo ${nextRelease.version}',
+    'echo ${nextRelease.gitTag}',
+    'echo ${nextRelease.type}',
+    'echo ${nextRelease.name}',
+    'echo ${lastRelease.version}',
+    'echo ${lastRelease.gitTag}',
+    'echo ${ nextRelease.version }',
+    'yq -i \'.version = "${nextRelease.version}"\' Chart.yaml; echo ${nextRelease.gitTag} $HOME $VAR',
+    '',
+  ])('prepare-cmd %j is accepted', (cmd) => {
+    expect(prepare(cmd)).not.toThrow()
+  })
+
+  test.each([
+    'echo ${nextRelease.notes}',
+    'echo ${nextRelease.gitHead}',
+    'echo ${nextRelease.channel}',
+    'echo ${nextRelease["notes"]}',
+    "echo ${ nextRelease['notes'] }",
+    'echo ${commits[0].message}',
+    'echo ${ nextRelease.notes }',
+    'echo ${config.x}',
+    'echo ${branch.name}',
+    'echo ${nextRelease.version.constructor}',
+    'echo ${nextRelease.version}${HOME}',
+    'echo <%= nextRelease.notes %>',
+    'echo <%- nextRelease.notes %>',
+    'echo <% const {notes}=nextRelease %>',
+    'echo <% %>',
+    'echo ${VAR}',
+  ])('prepare-cmd %j is rejected', (cmd) => {
+    expect(prepare(cmd)).toThrow(/prepare-cmd/)
+  })
+
+  test('prepare-cmd error names the rejected expression', () => {
+    expect(prepare('echo ${ commits[0].message }')).toThrow(/\$\{ commits\[0\]\.message \}/)
+  })
+
+  test('repoRoot is required', () => {
+    expect(() => validateInputs({ monorepo: false, tagPrefix: 'v', workDir: dir })).toThrow(/repoRoot is required/)
   })
 
   test.each([
@@ -181,24 +232,96 @@ describe('validateInputs', () => {
   })
 
   test('resolveInside rejects escapes and absolute paths', () => {
-    expect(() => resolveInside('/r', '/r/a', '../../x', 'l')).toThrow(/inside the repository/)
-    expect(() => resolveInside('/r', '/r', '/x', 'l')).toThrow(/absolute/)
-    expect(resolveInside('/r', '/r/a', '../b', 'l')).toBe('/r/b')
+    expect(() => resolveInside(dir, path.join(dir, 'named'), '../../x', 'l')).toThrow(/inside the repository/)
+    expect(() => resolveInside(dir, dir, '/x', 'l')).toThrow(/absolute/)
+    expect(resolveInside(dir, path.join(dir, 'named'), '../noname', 'l')).toBe(path.join(dir, 'noname'))
+    expect(() => resolveInside('', dir, 'x', 'l')).toThrow(/repoRoot is required/)
+  })
+
+  test('names starting with .. inside the repo are not false positives', () => {
+    expect(resolveInside(dir, dir, '..cache/x', 'l')).toBe(path.join(dir, '..cache/x'))
+    expect(() =>
+      validateInputs({
+        monorepo: false,
+        tagPrefix: 'v',
+        workDir: dir,
+        repoRoot: dir,
+        changelogFile: '..cache/CHANGES.md',
+      }),
+    ).not.toThrow()
+  })
+
+  describe('symlinks', () => {
+    let repo
+    let outside
+    beforeAll(() => {
+      const base = fs.mkdtempSync(path.join(os.tmpdir(), 'opts-link-'))
+      repo = path.join(base, 'repo')
+      outside = path.join(base, 'outside')
+      fs.mkdirSync(repo)
+      fs.mkdirSync(outside)
+      fs.mkdirSync(path.join(repo, 'real'))
+      fs.symlinkSync(outside, path.join(repo, 'escape'))
+      fs.symlinkSync(path.join(repo, 'real'), path.join(repo, 'inside-link'))
+      fs.symlinkSync(path.join(base, 'missing'), path.join(repo, 'dangling'))
+    })
+
+    test('working-directory symlinked outside the repo is rejected', () => {
+      expect(() =>
+        validateInputs({ monorepo: false, tagPrefix: 'v', workDir: path.join(repo, 'escape'), repoRoot: repo }),
+      ).toThrow(/inside the repository/)
+    })
+
+    test('changelog-file through a symlinked parent directory (file not yet existing) is rejected', () => {
+      expect(() =>
+        validateInputs({
+          monorepo: false,
+          tagPrefix: 'v',
+          workDir: repo,
+          repoRoot: repo,
+          changelogFile: 'escape/new/CHANGES.md',
+        }),
+      ).toThrow(/inside the repository/)
+    })
+
+    test('git-assets entry that is a symlink to outside is rejected', () => {
+      expect(() =>
+        validateInputs({ monorepo: false, tagPrefix: 'v', workDir: repo, repoRoot: repo, gitAssets: 'escape/file' }),
+      ).toThrow(/inside the repository/)
+    })
+
+    test('dangling symlink is rejected', () => {
+      expect(() => resolveInside(repo, repo, 'dangling', 'l')).toThrow(/cannot be resolved/)
+    })
+
+    test('symlink that stays inside the repo is accepted', () => {
+      expect(() =>
+        validateInputs({
+          monorepo: false,
+          tagPrefix: 'v',
+          workDir: path.join(repo, 'inside-link'),
+          repoRoot: repo,
+          changelogFile: 'CHANGES.md',
+        }),
+      ).not.toThrow()
+    })
   })
 
   test('monorepo with v prefix is rejected', () => {
-    expect(() => validateInputs({ monorepo: true, tagPrefix: 'v', workDir: path.join(dir, 'named') })).toThrow(
-      /tag-prefix/,
-    )
+    expect(() =>
+      validateInputs({ monorepo: true, tagPrefix: 'v', workDir: path.join(dir, 'named'), repoRoot: dir }),
+    ).toThrow(/tag-prefix/)
   })
 
   test('monorepo without package.json is rejected', () => {
-    expect(() => validateInputs({ monorepo: true, tagPrefix: 'x-', workDir: path.join(dir, 'nopkg') })).toThrow(
-      /package\.json/,
-    )
+    expect(() =>
+      validateInputs({ monorepo: true, tagPrefix: 'x-', workDir: path.join(dir, 'nopkg'), repoRoot: dir }),
+    ).toThrow(/package\.json/)
   })
 
   test('monorepo package.json without name is rejected', () => {
-    expect(() => validateInputs({ monorepo: true, tagPrefix: 'x-', workDir: path.join(dir, 'noname') })).toThrow(/name/)
+    expect(() =>
+      validateInputs({ monorepo: true, tagPrefix: 'x-', workDir: path.join(dir, 'noname'), repoRoot: dir }),
+    ).toThrow(/name/)
   })
 })

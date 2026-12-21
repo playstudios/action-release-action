@@ -62,22 +62,79 @@ export function buildOptions({
   return options
 }
 
-const TAG_PREFIX_PATTERN = /^[A-Za-z0-9._/-]*$/
-const FORBIDDEN_PREPARE_PLACEHOLDERS = ['nextRelease.notes', 'nextRelease.gitHead', 'nextRelease.channel']
+// '@' and '+' are allowed (e.g. 'my-pkg@'); '{', '$', whitespace and git-special characters are not.
+const TAG_PREFIX_PATTERN = /^[A-Za-z0-9._/@+-]*$/
+
+// prepare-cmd is rendered as a lodash template and then run by a shell with GITHUB_TOKEN in its
+// environment. Only these expressions (all derived from versions/tag names, not free text) may appear.
+const ALLOWED_PREPARE_EXPRESSIONS = new Set([
+  'nextRelease.version',
+  'nextRelease.gitTag',
+  'nextRelease.type',
+  'nextRelease.name',
+  'lastRelease.version',
+  'lastRelease.gitTag',
+])
+
+/** Allowlist check for prepare-cmd; throws naming the first rejected template construct. */
+export function validatePrepareCmd(prepareCmd) {
+  const allowed = [...ALLOWED_PREPARE_EXPRESSIONS].map((e) => `\${${e}}`).join(', ')
+  if (prepareCmd.includes('<%')) {
+    throw new Error(
+      `prepare-cmd must not contain '<%' (lodash template code blocks are not allowed); allowed expressions: ${allowed}`,
+    )
+  }
+  for (const match of prepareCmd.matchAll(/\$\{([^}]*)\}/g)) {
+    if (!ALLOWED_PREPARE_EXPRESSIONS.has(match[1].trim())) {
+      throw new Error(
+        `prepare-cmd must not use '${match[0]}': only ${allowed} are allowed (write shell variables as $VAR, not \${VAR})`,
+      )
+    }
+  }
+}
+
+const isInside = (root, target) => {
+  const relative = path.relative(root, target)
+  return !(relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative))
+}
+
+/** realpath of `target`, or of its nearest existing ancestor when it does not exist yet. */
+const realpathOfNearest = (target) => {
+  let current = target
+  for (;;) {
+    try {
+      fs.lstatSync(current)
+    } catch {
+      const parent = path.dirname(current)
+      if (parent === current) return current
+      current = parent
+      continue
+    }
+    // A dangling symlink has no realpath: realpathSync throws, which is a rejection.
+    return fs.realpathSync(current)
+  }
+}
 
 /**
- * Resolve `rel` against `base` and require the result to stay inside `repoRoot`.
+ * Resolve `rel` against `base` and require the result to stay inside `repoRoot`, both lexically
+ * and after resolving symlinks (for a path that does not exist yet, its nearest existing parent).
  * Absolute paths and paths escaping the repository root are rejected.
  */
 export function resolveInside(repoRoot, base, rel, label) {
+  if (!repoRoot) throw new Error(`${label}: repoRoot is required to validate paths`)
   if (path.isAbsolute(rel) || path.win32.isAbsolute(rel)) {
     throw new Error(`${label} must be relative to the repository, got an absolute path: ${rel}`)
   }
   const resolved = path.resolve(base, rel)
-  const relative = path.relative(repoRoot, resolved)
-  if (relative.startsWith('..') || path.isAbsolute(relative)) {
-    throw new Error(`${label} must stay inside the repository, '${rel}' resolves outside it`)
+  const outside = new Error(`${label} must stay inside the repository, '${rel}' resolves outside it`)
+  if (!isInside(repoRoot, resolved)) throw outside
+  let real
+  try {
+    real = realpathOfNearest(resolved)
+  } catch {
+    throw new Error(`${label} '${rel}' cannot be resolved (dangling symlink?)`)
   }
+  if (!isInside(fs.realpathSync(repoRoot), real)) throw outside
   return resolved
 }
 
@@ -91,21 +148,22 @@ export function validateInputs({
   changelogFile = '',
   gitAssets = '',
 }) {
-  if (!TAG_PREFIX_PATTERN.test(tagPrefix) || tagPrefix.includes('..') || tagPrefix.includes('${')) {
-    throw new Error(`tag-prefix '${tagPrefix}' may only contain letters, digits, '.', '_', '/' and '-' (no '..')`)
+  if (!repoRoot) throw new Error('repoRoot is required to validate inputs')
+  if (
+    !TAG_PREFIX_PATTERN.test(tagPrefix) ||
+    tagPrefix.includes('..') ||
+    tagPrefix.includes('${') ||
+    tagPrefix.includes('@{')
+  ) {
+    throw new Error(
+      `tag-prefix '${tagPrefix}' may only contain letters, digits, '.', '_', '/', '-', '@' and '+' (no '..', '\${' or '@{')`,
+    )
   }
-  for (const placeholder of FORBIDDEN_PREPARE_PLACEHOLDERS) {
-    if (prepareCmd.includes(placeholder)) {
-      throw new Error(
-        `prepare-cmd must not use \${${placeholder}}: its value derives from commit data and would be shell-injected; use only \${nextRelease.version} or \${nextRelease.gitTag}`,
-      )
-    }
-  }
-  if (repoRoot) {
-    if (changelogFile) resolveInside(repoRoot, workDir, changelogFile, 'changelog-file')
-    for (const asset of splitList(gitAssets)) {
-      resolveInside(repoRoot, workDir, asset.replace(/^!/, ''), `git-assets entry '${asset}'`)
-    }
+  validatePrepareCmd(prepareCmd)
+  resolveInside(repoRoot, repoRoot, path.relative(repoRoot, workDir) || '.', 'working-directory')
+  if (changelogFile) resolveInside(repoRoot, workDir, changelogFile, 'changelog-file')
+  for (const asset of splitList(gitAssets)) {
+    resolveInside(repoRoot, workDir, asset.replace(/^!/, ''), `git-assets entry '${asset}'`)
   }
   if (!monorepo) return
   if (tagPrefix === 'v' || tagPrefix === '') {
