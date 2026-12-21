@@ -41,7 +41,7 @@ inputs:
     required: false
     default: '1'
   dry-run:
-    description: Run semantic-release in dry-run mode. Nothing is pushed or published and the floating tag is not moved.
+    description: Run semantic-release in dry-run mode. Nothing is pushed or published and the floating tag is not moved. release/<branch> must already exist on the remote.
     required: false
     default: 'false'
 

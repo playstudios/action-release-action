@@ -81,7 +81,15 @@ export async function releaseDefaultBranch({
     // Retry only when the remote moved under us. Charts release in parallel (separate
     // concurrency groups) and all push to release/<branch>, so the loser is rejected on
     // push or skipped by semantic-release as "behind the remote".
-    await gitAuth('fetch', 'origin', rb, '--tags', '--force')
+    const fetched = await gitAuth('fetch', 'origin', rb, '--tags', '--force').then(
+      () => true,
+      () => false,
+    )
+    if (!fetched) {
+      // release/<branch> is not on the remote (e.g. dry-run before the first release): nothing to retry against.
+      if (error) throw error
+      return result
+    }
     const head = (await git('rev-parse', 'HEAD')).stdout.trim()
     const remoteHead = (await git('rev-parse', `origin/${rb}`)).stdout.trim()
     const landed =
