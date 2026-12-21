@@ -131,15 +131,21 @@ v3 is backwards compatible in behaviour for the inputs above; every new input is
 |---|---|---|
 | `repo-token` | required | GitHub token. |
 | `clean` | | Clean up obsolete release branches (see above). |
-| `tag-prefix` | `v` | Tag prefix. Must not be `v` when `monorepo: true`. |
+| `tag-prefix` | `v` | Tag prefix. An explicit empty string gives bare `X.Y.Z` tags. Only letters, digits, `.`, `_`, `/` and `-` are allowed (no `..`). Must be neither `v` nor empty when `monorepo: true`. |
 | `assets` | `''` | Globs uploaded to the GitHub release. |
 | `working-directory` | `.` | Directory, relative to the repository root, where semantic-release runs. Changelog, git assets and `prepare-cmd` resolve relative to it. Branch sync and git pushes still run from the repository root. |
-| `monorepo` | `false` | Release one package from a sub-folder using [semantic-release-monorepo](https://github.com/pmowrer/semantic-release-monorepo). Only commits touching `working-directory` are analysed. Requires `working-directory/package.json` with a `name` and a `tag-prefix` other than `v`. The release commit message becomes `chore(release): <tag> [skip ci]`. |
-| `prepare-cmd` | `''` | Shell command run before the release commit (via `@semantic-release/exec`), e.g. `yq -i '.version = "${nextRelease.version}"' Chart.yaml`. |
-| `changelog-file` | `CHANGELOG.md` | Changelog file, relative to `working-directory`. |
-| `git-assets` | `''` | Comma-separated globs committed in the release commit. Empty means `dist/**` and the changelog file. List files touched by `prepare-cmd` here explicitly. |
+| `monorepo` | `false` | Release one package from a sub-folder using [semantic-release-monorepo](https://github.com/pmowrer/semantic-release-monorepo). Only commits touching `working-directory` are analysed. Requires `working-directory/package.json` with a `name` and a `tag-prefix` other than `v` or empty. The release commit message becomes `chore(release): <tag> [skip ci]`. Each package gets its own failure issue title (`The automated release of <prefix> is failing`). |
+| `prepare-cmd` | `''` | Shell command run before the release commit (via `@semantic-release/exec`), e.g. `yq -i '.version = "${nextRelease.version}"' Chart.yaml`. Use only `${nextRelease.version}` and `${nextRelease.gitTag}` (see the warning below). |
+| `changelog-file` | `CHANGELOG.md` | Changelog file, relative to `working-directory`. Must stay inside the repository. |
+| `git-assets` | `''` | Comma-separated globs committed in the release commit. Empty means `dist/**` and the changelog file. List files touched by `prepare-cmd` here explicitly. Entries are relative to `working-directory` and must stay inside the repository (no absolute or escaping paths). |
 | `release-attempts` | `1` | Maximum attempts when `release/<branch>` is moved by another job during an attempt. |
 | `dry-run` | `false` | Run semantic-release with `dryRun`: nothing is pushed or published and the floating tag is not moved. `release/<branch>` must already exist on the remote (semantic-release requires it). |
+
+> [!WARNING]
+> `prepare-cmd` is rendered as a lodash template by semantic-release and then run by a shell. Placeholders that carry
+> commit-derived data are an injection sink, so only `${nextRelease.version}` and `${nextRelease.gitTag}` are
+> supported. The action rejects `prepare-cmd` values containing `nextRelease.notes`, `nextRelease.gitHead` or
+> `nextRelease.channel`. `working-directory` must be an existing directory inside the repository.
 
 ### Monorepo example (one workflow per package)
 
@@ -183,7 +189,7 @@ jobs:
 Notes:
 
 - **Pin the action by full commit SHA** with a version comment, and let Dependabot (`github-actions` ecosystem) bump it.
-- **`persist-credentials: false`** is recommended on `actions/checkout`. The action authenticates each git network command itself (`-c http.<server>/.extraheader`) and never writes the token to `.git/config`.
+- **`persist-credentials: false`** is recommended on `actions/checkout`. The action authenticates each git network command itself (the header is passed through git's `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n` environment variables, so it is neither on the command line nor written to `.git/config`) and resets any header persisted by checkout.
 - **Floating tag**: the floating major tag is derived from the release (`<tag-prefix><major>`, e.g. `kong-resources-1`) and force-pushed. It is skipped for prereleases and in dry-run.
 - **Races and `release-attempts`**: a push touching several packages starts several workflows that all push to `release/<branch>`. The loser is rejected before any tag is created. With `release-attempts` greater than 1 the action re-syncs the branch and retries (5 to 15 seconds apart). It does not retry if its release commit already landed. A third or fourth simultaneous release can exhaust 3 attempts: re-run the workflow, or raise the number.
 - **Never hand-edit a version file (e.g. `Chart.yaml` `version:`) on the default branch** if `prepare-cmd` bumps it on `release/<branch>`: the next merge of the default branch into `release/<branch>` would conflict and the release would fail.
@@ -207,3 +213,10 @@ Notes:
 - A semantic-release major bump is a deliberate manual change: update the pins, the lockfile and the pin tests together, and re-run the monorepo integration test (`__tests__/monorepo-int.test.js`) and the sandbox E2E scenarios before releasing.
 - Fallback if a future semantic-release breaks the plugin: vendor its MIT source into `src/vendor/semantic-release-monorepo/` (keep its licence) and point `extends` at it.
 - Never run `npm install` at runtime; the action uses `npm ci`.
+- `semantic-release` is ignored entirely by Dependabot (it is pinned as a pair with the monorepo plugin and minor/patch PRs would fail `pins.test.js`). Upgrading it is manual and must re-run the integration test and the E2E checklist.
+- `.github/workflows/audit.yml` runs `npm audit --omit=dev --audit-level=high` weekly (and on demand), because pinned dependencies never pick up fixes on their own. Findings are handled as manual dependency bumps.
+- The action's own `release.yml` and `clean.yml` declare job-level `permissions` and use `persist-credentials: false` on checkout.
+
+### Testing v3
+
+Unit and integration tests: `npm test` (includes a real semantic-release + semantic-release-monorepo run against a local `file://` remote, with a forced push race). The pre-release sandbox run is the checklist in [docs/e2e-checklist.md](docs/e2e-checklist.md).
