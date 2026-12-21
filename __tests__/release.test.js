@@ -112,9 +112,11 @@ describe('releaseDefaultBranch', () => {
       seen = { cwd: process.cwd(), ctx: ctx.cwd }
       return false
     })
-    await releaseDefaultBranch({ ...base, workDir: '/private/tmp', git, gitAuth, semanticRelease })
-    expect(seen.ctx).toBe('/private/tmp')
-    expect(seen.cwd).toMatch(/tmp$/)
+    // Real, existing dir on any OS (macOS /tmp is a symlink to /private/tmp).
+    const workDir = fs.realpathSync(os.tmpdir())
+    await releaseDefaultBranch({ ...base, workDir, git, gitAuth, semanticRelease })
+    expect(seen.ctx).toBe(workDir)
+    expect(fs.realpathSync(seen.cwd)).toBe(workDir)
     expect(process.cwd()).toBe(before)
   })
 
