@@ -1,3 +1,22 @@
+## [3.0.0](https://github.com/playstudios/action-release-action/compare/v2.2.1...v3.0.0) (2026-12-21)
+
+### ⚠ BREAKING CHANGES
+
+* runs on node24 (runner v2.328.0+) and requires git 2.31+;
+uses semantic-release 24.2.9 with conventionalcommits preset 8 and
+semantic-release-monorepo 8.0.2, pinned exactly; no longer runs npm install
+in the consumer repository; monorepo: true rejects tag-prefix 'v' and '';
+tag-prefix is limited to [A-Za-z0-9._/@+-] without '..', '@{' or '${';
+working-directory must exist inside the repository and changelog-file and
+git-assets must stay inside it (symlinks resolved); prepare-cmd only accepts
+${nextRelease.version|gitTag|type|name} and ${lastRelease.version|gitTag}
+and rejects '<%'; merge commits are authored by github-actions[bot]; the
+floating major tag is derived from the release result.
+
+### Features
+
+* release v3 with monorepo support, pinned dependencies and node24 ([#63](https://github.com/playstudios/action-release-action/issues/63)) ([76a7713](https://github.com/playstudios/action-release-action/commit/76a77133bf404e3efb8418248715b69522e28867))
+
 ## [2.2.1](https://github.com/playstudios/action-release-action/compare/v2.2.0...v2.2.1) (2025-07-14)
 
 
