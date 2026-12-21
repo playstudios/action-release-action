@@ -1,6 +1,6 @@
 // Gate for `npm audit --omit=dev --json` output. Usage:
 //   node scripts/audit-gate.js <audit.json> [allowlist.json]
-// Writes a summary to $GITHUB_STEP_SUMMARY (when set) and exits 1 when a high/critical advisory is
+// Set NPM_AUDIT_EXIT to npm's exit code; codes other than 0/1 fail the gate. Writes a summary to $GITHUB_STEP_SUMMARY (when set) and exits 1 when a high/critical advisory is
 // reachable and not covered by an unexpired allowlist entry. Moderate and lower never gate.
 import fs from 'fs'
 
@@ -22,21 +22,59 @@ const advisories = (vuln) => {
   return shown.join('; ')
 }
 
-/** Allowlist entries whose `expires` (YYYY-MM-DD) is today or later. */
+const validDate = (d) => {
+  if (typeof d !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return false
+  const t = new Date(`${d}T00:00:00Z`)
+  return !Number.isNaN(t.getTime()) && t.toISOString().slice(0, 10) === d
+}
+
+/** Allowlist entries whose `expires` (YYYY-MM-DD) is today or later. Throws on a malformed entry. */
 export function activeAllowlist(allowlist, now = new Date()) {
   const today = now.toISOString().slice(0, 10)
-  return allowlist.filter((e) => e.package && e.expires && e.expires >= today)
+  for (const e of allowlist) {
+    if (!e.package) throw new Error('allowlist entry without a package')
+    if (!validDate(e.expires)) throw new Error(`allowlist entry ${e.package}: expires must be a real YYYY-MM-DD date`)
+    if (e.advisories !== undefined && (!Array.isArray(e.advisories) || !e.advisories.length))
+      throw new Error(`allowlist entry ${e.package}: advisories must be a non-empty array when present`)
+  }
+  return allowlist.filter((e) => e.expires >= today)
+}
+
+/** Throws unless the audit JSON is a real report (npm error output and partial JSON must not pass). */
+export function assertReport(audit) {
+  if (!audit || typeof audit !== 'object') throw new Error('audit output is not a JSON object')
+  if (audit.error) throw new Error(`npm audit reported an error: ${JSON.stringify(audit.error)}`)
+  if (!audit.vulnerabilities || typeof audit.vulnerabilities !== 'object' || Array.isArray(audit.vulnerabilities))
+    throw new Error('audit output has no vulnerabilities object')
+  if (!audit.metadata || typeof audit.metadata !== 'object') throw new Error('audit output has no metadata')
+}
+
+/** npm audit exits 0 (clean) or 1 (vulnerabilities found); anything else means the audit itself failed. */
+export function assertNpmExit(code) {
+  if (code === undefined || code === '') return
+  if (!['0', '1'].includes(String(code))) throw new Error(`npm audit exited with code ${code}`)
+}
+
+// An entry with `advisories` only covers a package whose own advisories (GHSA id, URL or source id) are all listed.
+const covers = (entry, vuln) => {
+  if (!entry.advisories) return true
+  const known = new Set(entry.advisories.map(String))
+  return vuln.via
+    .filter((v) => typeof v === 'object')
+    .every((v) => known.has(String(v.source)) || known.has(v.url) || known.has(String(v.url).split('/').pop()))
 }
 
 export function evaluate(audit, allowlist = [], now = new Date()) {
-  const active = new Set(activeAllowlist(allowlist, now).map((e) => e.package))
+  assertReport(audit)
+  const active = activeAllowlist(allowlist, now)
   const result = { counts: {}, gated: [], allowed: [], unreachable: [], failing: [] }
-  for (const [name, vuln] of Object.entries(audit.vulnerabilities || {})) {
+  for (const [name, vuln] of Object.entries(audit.vulnerabilities)) {
     result.counts[vuln.severity] = (result.counts[vuln.severity] || 0) + 1
     if (!GATED.has(vuln.severity)) continue
-    const entry = { name, severity: vuln.severity, nodes: vuln.nodes, advisories: advisories(vuln) }
-    if (vuln.nodes.every(isBundledNpm)) result.unreachable.push(entry)
-    else if (active.has(name)) result.allowed.push(entry)
+    const entry = { name, severity: vuln.severity, nodes: vuln.nodes || [], advisories: advisories(vuln) }
+    const nodes = vuln.nodes || []
+    if (nodes.length > 0 && nodes.every(isBundledNpm)) result.unreachable.push(entry)
+    else if (active.some((e) => e.package === name && covers(e, vuln))) result.allowed.push(entry)
     else result.failing.push(entry)
     result.gated.push(entry)
   }
@@ -70,6 +108,7 @@ export function summarize(result) {
 function main(argv) {
   const [auditPath, allowPath = '.github/audit-allowlist.json'] = argv
   if (!auditPath) throw new Error('usage: audit-gate.js <audit.json> [allowlist.json]')
+  assertNpmExit(process.env.NPM_AUDIT_EXIT)
   const audit = JSON.parse(fs.readFileSync(auditPath, 'utf8'))
   const allowlist = JSON.parse(fs.readFileSync(allowPath, 'utf8'))
   const result = evaluate(audit, allowlist)
@@ -84,4 +123,11 @@ function main(argv) {
   }
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) main(process.argv.slice(2))
+if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+  try {
+    main(process.argv.slice(2))
+  } catch (err) {
+    process.stderr.write(`audit gate failed: ${err.message}\n`)
+    process.exit(2)
+  }
+}

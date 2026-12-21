@@ -21,8 +21,12 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Audit runtime dependencies (report)
         # The pinned dependency set does not move on its own, so new advisories are only caught here.
-        # Reporting only: npm audit exits non-zero on findings, the gate below decides.
-        run: npm audit --omit=dev --json > audit.json || true
+        # npm audit exits 1 when it finds vulnerabilities (the gate decides); any other exit code means
+        # the audit itself failed, so its code is handed to the gate instead of being swallowed.
+        run: |
+          set +e
+          npm audit --omit=dev --json > audit.json
+          echo "NPM_AUDIT_EXIT=$?" >> "$GITHUB_ENV"
       - name: Gate on reachable high/critical advisories
         # Fails on high/critical advisories that are reachable (not only under node_modules/npm) and
         # not covered by an unexpired entry in .github/audit-allowlist.json. Moderate never gates.
