@@ -7,10 +7,11 @@ updates:
     ignore:
       # Unmaintained since 2024-02 and tied to semantic-release internals: never auto-bump.
       - dependency-name: semantic-release-monorepo
-      # Majors of semantic-release and its plugins are deliberate manual changes that must
-      # re-run the monorepo integration test and the E2E scenarios (see README, Maintainer notes).
+      # Pinned as a pair with semantic-release-monorepo (the pair is enforced by pins.test.js and
+      # ci.yml). Upgrades are manual and must re-run the monorepo integration test and the E2E
+      # scenarios (README, Maintainer notes), so no version-update PRs at all.
       - dependency-name: semantic-release
-        update-types: ['version-update:semver-major']
+      # Majors of the plugins are deliberate manual changes with the same re-verification.
       - dependency-name: '@semantic-release/*'
         update-types: ['version-update:semver-major']
       # The preset major is coupled to the semantic-release major.
