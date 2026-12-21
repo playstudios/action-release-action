@@ -19,6 +19,11 @@ jobs:
           node-version: 24
       - name: Install
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Audit runtime dependencies
+      - name: Audit runtime dependencies (report)
         # The pinned dependency set does not move on its own, so new advisories are only caught here.
-        run: npm audit --omit=dev --audit-level=high
+        # Reporting only: npm audit exits non-zero on findings, the gate below decides.
+        run: npm audit --omit=dev --json > audit.json || true
+      - name: Gate on reachable high/critical advisories
+        # Fails on high/critical advisories that are reachable (not only under node_modules/npm) and
+        # not covered by an unexpired entry in .github/audit-allowlist.json. Moderate never gates.
+        run: node scripts/audit-gate.js audit.json .github/audit-allowlist.json

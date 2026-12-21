@@ -1,0 +1,12 @@
+[
+  {
+    "package": "undici",
+    "reason": "Reached via @actions/github 6.x (pinned). The fix requires the @actions/github 9.x major upgrade, tracked as a follow-up.",
+    "expires": "2027-03-31"
+  },
+  {
+    "package": "@fastify/busboy",
+    "reason": "Reached via undici <- @actions/github 6.x (pinned). The fix requires the @actions/github 9.x major upgrade, tracked as a follow-up.",
+    "expires": "2027-03-31"
+  }
+]
