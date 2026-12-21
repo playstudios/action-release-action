@@ -123,7 +123,7 @@ jobs:
 ```
 ## v3: monorepo support and other changes
 
-v3 is backwards compatible in behaviour for the inputs above; every new input is optional and defaults to the v2 behaviour.
+v3 is backwards compatible in behaviour for the inputs above: every new input is optional and defaults to the v2 behaviour, and tags, release flow and defaults are unchanged. The exceptions are the stricter input validations listed under "Migrating from v2" (they only reject values that were unsafe or could not work in v2).
 
 ### Inputs
 
@@ -131,21 +131,25 @@ v3 is backwards compatible in behaviour for the inputs above; every new input is
 |---|---|---|
 | `repo-token` | required | GitHub token. |
 | `clean` | | Clean up obsolete release branches (see above). |
-| `tag-prefix` | `v` | Tag prefix. An explicit empty string gives bare `X.Y.Z` tags. Only letters, digits, `.`, `_`, `/` and `-` are allowed (no `..`). Must be neither `v` nor empty when `monorepo: true`. |
+| `tag-prefix` | `v` | Tag prefix. An explicit empty string gives bare `X.Y.Z` tags. Only letters, digits, `.`, `_`, `/`, `-`, `@` and `+` are allowed (so `my-pkg@` works; no `..`, `@{`, `${`, whitespace or `~^:?*[\`). Must be neither `v` nor empty when `monorepo: true`. |
 | `assets` | `''` | Globs uploaded to the GitHub release. |
 | `working-directory` | `.` | Directory, relative to the repository root, where semantic-release runs. Changelog, git assets and `prepare-cmd` resolve relative to it. Branch sync and git pushes still run from the repository root. |
 | `monorepo` | `false` | Release one package from a sub-folder using [semantic-release-monorepo](https://github.com/pmowrer/semantic-release-monorepo). Only commits touching `working-directory` are analysed. Requires `working-directory/package.json` with a `name` and a `tag-prefix` other than `v` or empty. The release commit message becomes `chore(release): <tag> [skip ci]`. Each package gets its own failure issue title (`The automated release of <prefix> is failing`). |
-| `prepare-cmd` | `''` | Shell command run before the release commit (via `@semantic-release/exec`), e.g. `yq -i '.version = "${nextRelease.version}"' Chart.yaml`. Use only `${nextRelease.version}` and `${nextRelease.gitTag}` (see the warning below). |
+| `prepare-cmd` | `''` | Shell command run before the release commit (via `@semantic-release/exec`), e.g. `yq -i '.version = "${nextRelease.version}"' Chart.yaml`. Only the template expressions listed in the warning below are accepted. |
 | `changelog-file` | `CHANGELOG.md` | Changelog file, relative to `working-directory`. Must stay inside the repository. |
 | `git-assets` | `''` | Comma-separated globs committed in the release commit. Empty means `dist/**` and the changelog file. List files touched by `prepare-cmd` here explicitly. Entries are relative to `working-directory` and must stay inside the repository (no absolute or escaping paths). |
 | `release-attempts` | `1` | Maximum attempts when `release/<branch>` is moved by another job during an attempt. |
 | `dry-run` | `false` | Run semantic-release with `dryRun`: nothing is pushed or published and the floating tag is not moved. `release/<branch>` must already exist on the remote (semantic-release requires it). |
 
 > [!WARNING]
-> `prepare-cmd` is rendered as a lodash template by semantic-release and then run by a shell. Placeholders that carry
-> commit-derived data are an injection sink, so only `${nextRelease.version}` and `${nextRelease.gitTag}` are
-> supported. The action rejects `prepare-cmd` values containing `nextRelease.notes`, `nextRelease.gitHead` or
-> `nextRelease.channel`. `working-directory` must be an existing directory inside the repository.
+> `prepare-cmd` is rendered as a lodash template by semantic-release and then run by a shell that has `GITHUB_TOKEN`
+> in its environment. Placeholders that carry commit-derived data are an injection sink, so the action uses an
+> **allowlist**. Every `${...}` must be exactly one of `${nextRelease.version}`, `${nextRelease.gitTag}`,
+> `${nextRelease.type}`, `${nextRelease.name}`, `${lastRelease.version}` or `${lastRelease.gitTag}` (surrounding
+> spaces are ignored); `<%` template code is rejected outright. Anything else (`${nextRelease.notes}`,
+> `${nextRelease["notes"]}`, `${commits[0].message}`, `${config.x}`, ...) fails validation with the offending
+> expression in the error. **Write shell variables as `$VAR`, not `${VAR}`**, because `${VAR}` is parsed as a
+> template expression and rejected. `working-directory` must be an existing directory inside the repository.
 
 ### Monorepo example (one workflow per package)
 
@@ -195,11 +199,17 @@ Notes:
 - **Never hand-edit a version file (e.g. `Chart.yaml` `version:`) on the default branch** if `prepare-cmd` bumps it on `release/<branch>`: the next merge of the default branch into `release/<branch>` would conflict and the release would fail.
 - **Changelog headings**: semantic-release-monorepo renders headings as `<package-name>-v<version>`. This is cosmetic.
 - Per-package `.releaserc*` files are ignored: the options built by the action take precedence over them, and `package.json` must not carry a `release` key.
-- Runs on GitHub-hosted runners. v3 uses `runs.using: node24`, which needs Actions runner v2.328.0 or newer; self-hosted and GHES runners must be at least that version.
+- Runs on GitHub-hosted runners. v3 uses `runs.using: node24`, which needs Actions runner v2.328.0 or newer; self-hosted and GHES runners must be at least that version. Git 2.31 or newer is required (authentication uses `GIT_CONFIG_COUNT`); the action checks `git --version` first and fails before any network operation if it is older. GitHub-hosted runners satisfy this.
 
 ### Migrating from v2
 
-- `runs.using` is now `node24`.
+- `runs.using` is now `node24` (runner v2.328.0 or newer).
+- Git 2.31 or newer is required; the action fails early with a clear error otherwise.
+- New input validation (a v2 configuration that violates one of these now fails instead of misbehaving):
+  - `tag-prefix` may only contain letters, digits, `.`, `_`, `/`, `-`, `@` and `+` (no `..`, `@{`, `${`).
+  - `monorepo: true` rejects `tag-prefix` `v` and `''` (every package would collide on the same tags).
+  - `working-directory` must be an existing directory inside the repository; `changelog-file` and `git-assets` entries must stay inside the repository (symlinks are resolved, absolute and escaping paths are rejected).
+  - `prepare-cmd` may only use the allowlisted template expressions (see the warning above); shell variables must be written `$VAR`.
 - semantic-release is now 24.2.9 with the conventionalcommits preset 8; release-notes formatting may differ slightly. Tag computation is unchanged.
 - The action no longer runs `npm i semantic-release ...` in the consumer repository (it had no effect on resolution and created `package.json`, `package-lock.json` and `node_modules` in your workspace).
 - Merge commits on `release/<branch>` are authored by `github-actions[bot]` (v2 produced `undefined <undefined>`).
@@ -209,12 +219,13 @@ Notes:
 ### Maintainer notes
 
 - `semantic-release` (24.2.9) and `semantic-release-monorepo` (8.0.2) are pinned **as a pair**, together with all `@semantic-release/*` plugins and the conventionalcommits preset: exact versions only, no ranges. `semantic-release-monorepo` is unmaintained (last release 2024-02) and relies on semantic-release internals and `process.cwd()`.
-- `__tests__/pins.test.js` and `.github/workflows/ci.yml` (`npm ci` then `npm ls semantic-release-monorepo@8.0.2 semantic-release@24.2.9`) enforce this. `.github/dependabot.yml` ignores `semantic-release-monorepo` and semantic-release / plugin / preset majors; minor and patch updates arrive as PRs that must pass CI.
+- `__tests__/pins.test.js` and `.github/workflows/ci.yml` (`npm ci` then `npm ls semantic-release-monorepo@8.0.2 semantic-release@24.2.9`) enforce this. `.github/dependabot.yml` ignores `semantic-release-monorepo` and `semantic-release` entirely, and the majors of the `@semantic-release/*` plugins and the conventionalcommits preset; minor and patch updates of the other pinned dependencies arrive as PRs that must pass CI.
 - A semantic-release major bump is a deliberate manual change: update the pins, the lockfile and the pin tests together, and re-run the monorepo integration test (`__tests__/monorepo-int.test.js`) and the sandbox E2E scenarios before releasing.
 - Fallback if a future semantic-release breaks the plugin: vendor its MIT source into `src/vendor/semantic-release-monorepo/` (keep its licence) and point `extends` at it.
 - Never run `npm install` at runtime; the action uses `npm ci`.
-- `semantic-release` is ignored entirely by Dependabot (it is pinned as a pair with the monorepo plugin and minor/patch PRs would fail `pins.test.js`). Upgrading it is manual and must re-run the integration test and the E2E checklist.
-- `.github/workflows/audit.yml` runs `npm audit --omit=dev --audit-level=high` weekly (and on demand), because pinned dependencies never pick up fixes on their own. Findings are handled as manual dependency bumps.
+- Upgrading `semantic-release` is manual (Dependabot ignores it because it is pinned as a pair with the monorepo plugin) and must re-run the integration test and the E2E checklist.
+- `.github/workflows/audit.yml` runs weekly (and on demand) because pinned dependencies never pick up fixes on their own. It always runs the full `npm audit --omit=dev` and writes a severity table plus the high/critical advisories to the job summary. The gate (`scripts/audit-gate.js`, unit-tested) fails only on high/critical advisories that are reachable: advisories whose every path is under `node_modules/npm/` (the npm CLI bundled in `@semantic-release/npm`, which the action never loads because it passes an explicit plugin list) are ignored, and moderate never gates. Findings are handled as manual dependency bumps.
+- `.github/audit-allowlist.json` holds time-boxed exceptions (`package`, `reason`, `expires`); after `expires` an entry stops applying and the gate fails again. Current entries: `undici` and `@fastify/busboy` (via `@actions/github` 6.x) until **2027-03-31**. **Tracked follow-up:** upgrade `@actions/github` to 9.x (a major; check `@actions/core` compatibility and re-run the tests), then remove the entries.
 - The action's own `release.yml` and `clean.yml` declare job-level `permissions` and use `persist-credentials: false` on checkout.
 
 ### Testing v3
